@@ -170,6 +170,44 @@ function getSelectedCardStatusTag(card, player) {
     return '';
 }
 
+function getShieldExpirationInfo(card, fallbackPlayer) {
+    if (!card) return null;
+
+    if (card.diamondTempShield) {
+        const expOwner = card.diamondShieldOwner || card.owner || fallbackPlayer;
+        const ownerName = expOwner === 'red' ? 'Rojo' : (expOwner === 'blue' ? 'Azul' : 'su dueño');
+        const shortTag = expOwner === 'red' ? 'R' : (expOwner === 'blue' ? 'A' : '1T');
+        return {
+            type: 'temp_shield',
+            shortTag,
+            ownerName,
+            pillText: `💠 Invulnerable: vence al inicio del próximo turno de ${ownerName}`,
+            detailText: `⏳ Estado de escudo: Invulnerabilidad temporal activa. Vence automáticamente al iniciar el próximo turno de ${ownerName}.`
+        };
+    }
+
+    if (card.quartzAuraTempBuff && card.quartzAuraTempBuff > 0) {
+        const expOwner = card.quartzAuraOwner || card.owner || fallbackPlayer;
+        const ownerName = expOwner === 'red' ? 'Rojo' : (expOwner === 'blue' ? 'Azul' : 'su dueño');
+        return {
+            type: 'temp_buff',
+            ownerName,
+            pillText: `🟤 Aura +${card.quartzAuraTempBuff}: vence al inicio del próximo turno de ${ownerName}`,
+            detailText: `⏳ Estado temporal: +${card.quartzAuraTempBuff} en todos los lados. Vence al iniciar el próximo turno de ${ownerName}.`
+        };
+    }
+
+    if (card.isProtected || (card.gemRevealed && card.gemRevealed.protected)) {
+        return {
+            type: 'perm_shield',
+            pillText: '🛡️ Protegida por Diamante (permanente en esta casilla)',
+            detailText: '🛡️ Estado de escudo: Protegida contra ataques mientras permanezca sobre Diamante.'
+        };
+    }
+
+    return null;
+}
+
 function showCardTCGDetails(card, locationType, player, boardIdx) {
     if (!card) return;
     playSound('click');
@@ -179,6 +217,7 @@ function showCardTCGDetails(card, locationType, player, boardIdx) {
     const effMeta = getTCGGemMeta(card.powerEffect);
     const condMeta = (card.powerCondition && card.powerCondition !== 'none') ? getTCGGemMeta(card.powerCondition) : null;
     const targetGemMeta = card.targetGemId ? getTCGGemMeta(card.targetGemId) : null;
+    const shieldInfo = locationType === 'board' ? getShieldExpirationInfo(card, player) : null;
 
     const badgeEl = document.getElementById('tcg-modal-badge');
     const ownerEl = document.getElementById('tcg-modal-owner');
@@ -243,23 +282,37 @@ function showCardTCGDetails(card, locationType, player, boardIdx) {
     if (!hasPower) {
         if (titleEl) titleEl.innerText = 'Carta Estándar';
         if (statusPillEl) {
-            statusPillEl.innerText = '⚡ Sin poder TCG asignado';
-            statusPillEl.classList.add('inactive');
+            if (shieldInfo) {
+                statusPillEl.innerText = shieldInfo.pillText;
+                statusPillEl.classList.remove('inactive');
+            } else {
+                statusPillEl.innerText = '⚡ Sin poder TCG asignado';
+                statusPillEl.classList.add('inactive');
+            }
         }
         if (condEl) condEl.innerText = 'Ninguna';
-        if (descEl) descEl.innerText = 'Esta carta pertenece al mazo estándar y combate únicamente con sus valores numéricos.';
+        if (descEl) {
+            const baseDesc = 'Esta carta pertenece al mazo estándar y combate únicamente con sus valores numéricos.';
+            descEl.innerText = shieldInfo ? `${baseDesc}\n\n${shieldInfo.detailText}` : baseDesc;
+        }
     } else if (card.powerEffect === 'jump_reveal_gem') {
         const gName = targetGemMeta ? `${targetGemMeta.icon} ${targetGemMeta.shortName}` : 'gema objetivo';
         if (titleEl) titleEl.innerText = `Explorador de ${targetGemMeta ? targetGemMeta.shortName : 'Gema'}`;
         if (condEl) condEl.innerText = '✨ Sin condición (salto al desplegar)';
         if (statusPillEl) {
-            statusPillEl.innerText = locationType === 'hand'
-                ? `🧭 Salta a ${gName} si está libre al jugar`
-                : '🧭 Carta Explorador desplegada';
-            statusPillEl.classList.toggle('inactive', locationType === 'board');
+            if (locationType === 'board' && shieldInfo) {
+                statusPillEl.innerText = shieldInfo.pillText;
+                statusPillEl.classList.remove('inactive');
+            } else {
+                statusPillEl.innerText = locationType === 'hand'
+                    ? `🧭 Salta a ${gName} si está libre al jugar`
+                    : '🧭 Carta Explorador desplegada';
+                statusPillEl.classList.toggle('inactive', locationType === 'board');
+            }
         }
         if (descEl) {
-            descEl.innerText = `Sin condición. Al jugar, si ${gName} está libre en el tablero, salta a ella y la revela si estaba oculta.`;
+            const baseDesc = `Sin condición. Al jugar, si ${gName} está libre en el tablero, salta a ella y la revela si estaba oculta.`;
+            descEl.innerText = shieldInfo ? `${baseDesc}\n\n${shieldInfo.detailText}` : baseDesc;
         }
     } else if (card.powerEffect === 'refund_energy_1') {
         const reqMeta = condMeta || targetGemMeta;
@@ -267,14 +320,20 @@ function showCardTCGDetails(card, locationType, player, boardIdx) {
         if (titleEl) titleEl.innerText = `Chispa de ${reqMeta ? reqMeta.shortName : 'Gema'}`;
         if (condEl) condEl.innerText = reqMeta ? `${reqMeta.icon} Controlar ${reqMeta.shortName}` : 'Gema indicada';
         if (statusPillEl) {
-            const ready = isCardTCGConditionMetNow(card, player);
-            statusPillEl.innerText = locationType === 'hand'
-                ? (ready ? '✅ Condición cumplida: recuperás +1⚡ al jugar' : `🔒 Requiere controlar ${gName} al jugar`)
-                : '⚡ Carta Chispa desplegada';
-            statusPillEl.classList.toggle('inactive', locationType === 'board' || !ready);
+            if (locationType === 'board' && shieldInfo) {
+                statusPillEl.innerText = shieldInfo.pillText;
+                statusPillEl.classList.remove('inactive');
+            } else {
+                const ready = isCardTCGConditionMetNow(card, player);
+                statusPillEl.innerText = locationType === 'hand'
+                    ? (ready ? '✅ Condición cumplida: recuperás +1⚡ al jugar' : `🔒 Requiere controlar ${gName} al jugar`)
+                    : '⚡ Carta Chispa desplegada';
+                statusPillEl.classList.toggle('inactive', locationType === 'board' || !ready);
+            }
         }
         if (descEl) {
-            descEl.innerText = `Cuesta 1⚡. Si ya controlás ${gName} al jugarla, recuperás 1⚡.`;
+            const baseDesc = `Cuesta 1⚡. Si ya controlás ${gName} al jugarla, recuperás 1⚡.`;
+            descEl.innerText = shieldInfo ? `${baseDesc}\n\n${shieldInfo.detailText}` : baseDesc;
         }
     } else if (card.powerEffect === 'discount_energy_1') {
         const reqMeta = condMeta || targetGemMeta;
@@ -282,14 +341,20 @@ function showCardTCGDetails(card, locationType, player, boardIdx) {
         if (titleEl) titleEl.innerText = `Filo de ${reqMeta ? reqMeta.shortName : 'Gema'}`;
         if (condEl) condEl.innerText = reqMeta ? `${reqMeta.icon} Controlar ${reqMeta.shortName}` : 'Gema indicada';
         if (statusPillEl) {
-            const ready = isCardTCGConditionMetNow(card, player);
-            statusPillEl.innerText = locationType === 'hand'
-                ? (ready ? '✅ Descuento activo: cuesta 1⚡ en vez de 2⚡' : `🔒 Requiere controlar ${gName} para descuento`)
-                : '🗡️ Carta Filo desplegada';
-            statusPillEl.classList.toggle('inactive', locationType === 'board' || !ready);
+            if (locationType === 'board' && shieldInfo) {
+                statusPillEl.innerText = shieldInfo.pillText;
+                statusPillEl.classList.remove('inactive');
+            } else {
+                const ready = isCardTCGConditionMetNow(card, player);
+                statusPillEl.innerText = locationType === 'hand'
+                    ? (ready ? '✅ Descuento activo: cuesta 1⚡ en vez de 2⚡' : `🔒 Requiere controlar ${gName} para descuento`)
+                    : '🗡️ Carta Filo desplegada';
+                statusPillEl.classList.toggle('inactive', locationType === 'board' || !ready);
+            }
         }
         if (descEl) {
-            descEl.innerText = `Cuesta 1⚡ menos (1⚡ total) si ya controlás ${gName}.`;
+            const baseDesc = `Cuesta 1⚡ menos (1⚡ total) si ya controlás ${gName}.`;
+            descEl.innerText = shieldInfo ? `${baseDesc}\n\n${shieldInfo.detailText}` : baseDesc;
         }
     } else {
         const effTitleLabel = card.powerEffect === 'blanco' ? '🛡️ Invuln.' : `${effMeta.icon} ${effMeta.shortName}`;
@@ -315,6 +380,9 @@ function showCardTCGDetails(card, locationType, player, boardIdx) {
                     ? '✅ Condición cumplida: se activará al desplegar'
                     : `🔒 Requiere cumplir condición (${condMeta ? condMeta.shortName : 'gema'})`;
                 statusPillEl.classList.toggle('inactive', !ready);
+            } else if (shieldInfo && (shieldInfo.type === 'temp_shield' || shieldInfo.type === 'temp_buff')) {
+                statusPillEl.innerText = shieldInfo.pillText;
+                statusPillEl.classList.remove('inactive');
             } else {
                 const hasOngoingEffect = Boolean(
                     card.hasTCGRubyEffect ||
@@ -328,6 +396,9 @@ function showCardTCGDetails(card, locationType, player, boardIdx) {
                 if (hasOngoingEffect) {
                     statusPillEl.innerText = '🔥 Efecto activo en el tablero';
                     statusPillEl.classList.remove('inactive');
+                } else if (shieldInfo) {
+                    statusPillEl.innerText = shieldInfo.pillText;
+                    statusPillEl.classList.remove('inactive');
                 } else {
                     statusPillEl.innerText = '🎴 Carta TCG desplegada';
                     statusPillEl.classList.add('inactive');
@@ -335,7 +406,9 @@ function showCardTCGDetails(card, locationType, player, boardIdx) {
             }
         }
 
-        if (descEl) descEl.innerText = descText;
+        if (descEl) {
+            descEl.innerText = shieldInfo ? `${descText}\n\n${shieldInfo.detailText}` : descText;
+        }
     }
 
     const modal = document.getElementById('card-tcg-modal');
@@ -1134,7 +1207,10 @@ function createTutorialGameState() {
 
 function getDiamondTempShieldBadgeHTML(cell) {
     if (!cell || !cell.diamondTempShield) return '';
-    return `<div class="diamond-temp-shield-badge" title="Escudo temporal de Diamante (expira al iniciar el siguiente turno del dueño)">💠 1T</div>`;
+    const info = getShieldExpirationInfo(cell, cell.owner);
+    const ownerName = info ? info.ownerName : (cell.owner === 'red' ? 'Rojo' : 'Azul');
+    const shortTag = info ? info.shortTag : (cell.owner === 'red' ? 'R' : 'A');
+    return `<div class="diamond-temp-shield-badge" title="Escudo temporal de Diamante: vence al inicio del próximo turno de ${ownerName}">💠 1T (${shortTag})</div>`;
 }
 
 function getAIStatusLabel() {
