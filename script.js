@@ -15,7 +15,7 @@ const STORAGE_KEYS = {
     onboardingDone: '9gemas_onboarding_done'
 };
 
-// Respaldo seguro por si tcg-powers.js no estuviera disponible
+// Fuente única desde tcg-powers.js con respaldo seguro
 const ACTIVE_TCG_GEM_TYPES_LIST = (typeof TCG_GEM_TYPES_LIST !== 'undefined') ? TCG_GEM_TYPES_LIST : [
     { id: 'rojo', name: 'Rubí (Rojo)', short: 'Rubí', icon: '🔴' },
     { id: 'azul', name: 'Zafiro (Azul)', short: 'Zafiro', icon: '🔵' },
@@ -152,7 +152,7 @@ function isCardTCGConditionMetNow(card, player) {
         const condToCheck = (card.powerEffect === 'refund_energy_1' || card.powerEffect === 'discount_energy_1')
             ? (card.powerCondition || card.targetGemId)
             : card.powerCondition;
-        return evaluateTCGCondition(condToCheck, player, { board, hands, decks, discards });
+        return evaluateTCGCondition(condToCheck, player, { board, decks, hands, discards });
     }
     if (!card.powerCondition || card.powerCondition === 'none' || card.powerCondition === 'any') return true;
     return hasPlayerControlledGem(player, card.powerCondition);
@@ -528,9 +528,11 @@ function advanceTutorialOnSpecialActivation(activatedMode) {
 
 function triggerVibrate(pattern) {
     if (!isHapticEnabled()) return;
-    if (navigator.vibrate) {
-        navigator.vibrate(pattern);
-    }
+    try {
+        if (navigator.vibrate) {
+            navigator.vibrate(pattern);
+        }
+    } catch (e) {}
 }
 
 function playSound(type) {
@@ -599,6 +601,8 @@ const GEM_SVGS = {
     'marron': `<svg class="gem-svg" viewBox="0 0 24 24"><path fill="#fed7aa" d="M6 2h12l5 6-11 14L1 8l5-6zm6 2.5L3.8 8h16.4L12 4.5z"/><path fill="#1c0a00" d="M1 8l11 14V8H1z"/><path fill="#582307" d="M12 2v6h8.2z"/></svg>`
 };
 
+const HIDDEN_GEM_MYSTERY_SVG = `<svg class="gem-svg hidden-gem-icon" viewBox="0 0 24 24"><path fill="#7dd3fc" opacity="0.5" d="M12 2L3 8l9 14 9-14-9-6z"/><path fill="#bae6fd" opacity="0.4" d="M12 2l9 6H3l9-6z"/><path fill="#0284c7" opacity="0.55" d="M3 8l9 14V8H3z"/></svg>`;
+
 const GEM_CLASSIC_ICONS = {
     'rojo': '🔴', 'azul': '🔵', 'amarillo': '🟡',
     'verde': '🟢', 'naranja': '🟠', 'violeta': '🟣',
@@ -615,6 +619,15 @@ const GEM_TYPES = [
     { id: 'blanco', name: 'Diamante', pts: 0, protected: true, type: 'special', desc: 'Protegida/x2 stats' },
     { id: 'negro', name: 'Ónix', pts: 1, type: 'special', desc: '+1⚡ descartar' },
     { id: 'marron', name: 'Cuarzo', pts: 1, type: 'special', desc: 'Iguala al mayor' }
+];
+
+// 5 Tríos originales por control de gemas
+const GEM_TRIO_COMBOS = [
+    { name: 'Trío Primario', gems: ['rojo', 'azul', 'amarillo'], pts: 1 },
+    { name: 'Trío Cálido', gems: ['rojo', 'amarillo', 'naranja'], pts: 1 },
+    { name: 'Trío Gélido', gems: ['azul', 'verde', 'violeta'], pts: 1 },
+    { name: 'Trío Secundario', gems: ['verde', 'naranja', 'violeta'], pts: 1 },
+    { name: 'Trío Místico', gems: ['blanco', 'negro', 'marron'], pts: 2 }
 ];
 
 let gameMode = 'online';
@@ -652,6 +665,7 @@ let selectedBoardIndex = null;
 let hands = { red: [], blue: [] };
 let decks = { red: [], blue: [] };
 let discards = { red: [], blue: [] };
+let revealOpponentHand = { red: false, blue: false };
 
 let newlyDrawnCardIndex = { red: null, blue: null };
 let discardingCardInfo = { player: null, cardIndex: null };
@@ -667,6 +681,81 @@ let didStepTwoAttack = false;
 let tutorialTurn2DoneWaitingNextTurn = false;
 let tutorialTurn3DoneWaitingNextTurn = false;
 let coachmarkSequenceTimer = null;
+
+function isDemoRegressionActive() {
+    return Boolean(window.DemoRegression && typeof window.DemoRegression.isActive === 'function' && window.DemoRegression.isActive());
+}
+
+window.syncDemoStateToEngine = function (demoState) {
+    if (!demoState) return;
+
+    gameMode = demoState.gameMode || 'demo';
+    board = (demoState.board || Array(9).fill(null)).map(c =>
+        c ? { ...c, gemRevealed: c.gemRevealed ? { ...c.gemRevealed } : null } : null
+    );
+    revealedBoardGems = Array.isArray(demoState.revealedBoardGems)
+        ? demoState.revealedBoardGems.slice()
+        : Array(9).fill(false);
+    gems = (Array.isArray(demoState.gems) && demoState.gems.length === 9)
+        ? demoState.gems.map(g => ({ ...g }))
+        : gems;
+
+    turn = demoState.turn || 'red';
+    if (typeof demoState.currentEnergy === 'number') {
+        if (demoState.currentEnergy > currentEnergy && typeof spawnEnergyParticles === 'function') {
+            spawnEnergyParticles();
+        }
+        previousEnergy = currentEnergy;
+        currentEnergy = demoState.currentEnergy;
+    }
+    if (typeof demoState.maxEnergy === 'number') {
+        maxEnergy = demoState.maxEnergy;
+    }
+
+    if (typeof demoState.isMapamundiActive === 'boolean') isMapamundiActive = demoState.isMapamundiActive;
+    if (typeof demoState.isDiagonalActive === 'boolean') isDiagonalActive = demoState.isDiagonalActive;
+    if (typeof demoState.usedRedEnergyBonusThisTurn === 'boolean') usedRedEnergyBonusThisTurn = demoState.usedRedEnergyBonusThisTurn;
+    if (typeof demoState.usedBlueEnergyBonusThisTurn === 'boolean') usedBlueEnergyBonusThisTurn = demoState.usedBlueEnergyBonusThisTurn;
+    if (typeof demoState.usedYellowEnergyBonusThisTurn === 'boolean') usedYellowEnergyBonusThisTurn = demoState.usedYellowEnergyBonusThisTurn;
+    if (typeof demoState.usedBlackEnergyBonusThisTurn === 'boolean') usedBlackEnergyBonusThisTurn = demoState.usedBlackEnergyBonusThisTurn;
+
+    hands = {
+        red: (demoState.hands && Array.isArray(demoState.hands.red)) ? demoState.hands.red.map(c => ({ ...c })) : [],
+        blue: (demoState.hands && Array.isArray(demoState.hands.blue)) ? demoState.hands.blue.map(c => ({ ...c })) : []
+    };
+    decks = {
+        red: (demoState.decks && Array.isArray(demoState.decks.red)) ? demoState.decks.red.map(c => ({ ...c })) : [],
+        blue: (demoState.decks && Array.isArray(demoState.decks.blue)) ? demoState.decks.blue.map(c => ({ ...c })) : []
+    };
+    discards = {
+        red: (demoState.discards && Array.isArray(demoState.discards.red)) ? demoState.discards.red.map(c => ({ ...c })) : [],
+        blue: (demoState.discards && Array.isArray(demoState.discards.blue)) ? demoState.discards.blue.map(c => ({ ...c })) : []
+    };
+
+    if (Array.isArray(demoState.logHistory)) {
+        actionLogHistory = demoState.logHistory.slice(0, 15);
+    }
+
+    if (typeof syncPermanentBoardEffects === 'function') {
+        syncPermanentBoardEffects();
+    }
+
+    if (demoState.lastLog) {
+        if (!Array.isArray(demoState.logHistory) && actionLogHistory[0] !== demoState.lastLog) {
+            actionLogHistory.unshift(demoState.lastLog);
+            if (actionLogHistory.length > 15) actionLogHistory.pop();
+        }
+        const logEl = document.getElementById('log-message');
+        if (logEl) logEl.innerText = demoState.lastLog;
+    }
+
+    const btnClaim = document.getElementById('btn-claim-victory');
+    if (btnClaim) btnClaim.classList.add('hidden');
+    const analysisBar = document.getElementById('analysis-bar');
+    if (analysisBar) analysisBar.style.display = 'none';
+
+    render();
+};
 
 function isOnboardingDismissed() {
     return !isTutorialSession && localStorage.getItem(STORAGE_KEYS.onboardingDone) === 'true';
@@ -747,6 +836,9 @@ function advanceTutorialStepManual() {
 function resetOnboardingCoachmarks() {
     playSound('click');
     triggerVibrate(25);
+    if (isDemoRegressionActive() && window.DemoRegression && typeof window.DemoRegression.stop === 'function') {
+        window.DemoRegression.stop();
+    }
     localStorage.removeItem(STORAGE_KEYS.onboardingDone);
     enableSpecialAttackModesForTutorial();
     isTutorialSession = true;
@@ -893,7 +985,7 @@ function renderCoachmarks() {
     if (!bubble || !badgeEl || !textEl) return;
     if (nextBtn) nextBtn.classList.add('hidden');
 
-    if (isOnboardingDismissed()) {
+    if (isDemoRegressionActive() || isOnboardingDismissed()) {
         bubble.classList.add('hidden');
         return;
     }
@@ -930,7 +1022,7 @@ function renderCoachmarks() {
 
         if (tutorialStep === 1 && currentEnergy >= 1 && hasOwnedCardOnBoard && hasOrthogonalAttackableEnemyForPlayer(activePlayer)) {
             badgeEl.innerText = 'Tutorial 2/4 • Atacar Rival';
-            textEl.innerText = 'Tocá tu carta Roja en el tablero y elegí la dirección hacia la carta Azul para atacarla (1⚡). Si tu número supera al suyo, la conquistás.';
+            textEl.innerText = 'Tocá tu carta Roja en el tablero y elegí la dirección hacia la carta Azul para atacarla (1⚡). Si tu número supera al suyo, la enviás al descarte y avanzás a su casilla.';
             bubble.classList.remove('hidden');
             const gridEl = document.getElementById('dynamic-grid');
             if (gridEl) gridEl.classList.add('coachmark-highlight');
@@ -940,8 +1032,8 @@ function renderCoachmarks() {
         if (tutorialStep === 2) {
             badgeEl.innerText = 'Tutorial 3/4 • Puntaje y Combos';
             textEl.innerText = didStepTwoAttack
-                ? 'Gemas y combos suman hacia la meta (7 pts). Mirá el marcador arriba y tocá "Siguiente".'
-                : 'Sin rival ortogonal al lado ahora. Para atacar (1⚡), tocá tu carta y elegí dirección si tu número supera al rival. Mirá puntaje/combos arriba y tocá "Siguiente".';
+                ? 'Gemas y tríos suman hacia la meta (7 pts). Mirá el marcador arriba y tocá "Siguiente".'
+                : 'Sin rival ortogonal al lado ahora. Para atacar (1⚡), tocá tu carta y elegí dirección si tu número supera al rival. Mirá puntaje/tríos arriba y tocá "Siguiente".';
             bubble.classList.remove('hidden');
             if (nextBtn) nextBtn.classList.remove('hidden');
             const scoreboardEl = document.querySelector('.scoreboard');
@@ -966,11 +1058,11 @@ function renderCoachmarks() {
 
         if (tutorialStep === 4 && tutorialTurnCount === 2) {
             badgeEl.innerText = 'Turno 2 • Acción 1/4: Robar 1';
-            textEl.innerText = 'Robar 1 (1⚡) toma 1 carta del Mazo y la suma a tu Mano. Mirá cómo se iluminan en secuencia y tocá "Siguiente".';
+            textEl.innerText = 'Robar 1 (1⚡) está dentro de tu Mazo: toma 1 carta y la suma a tu Mano. Mirá cómo se iluminan en secuencia y tocá "Siguiente".';
             bubble.classList.remove('hidden');
             if (nextBtn) nextBtn.classList.remove('hidden');
-            startSequentialCoachmarkHighlight(['#btn-action-draw', `#pile-deck-${activePlayer}`, `#hand-${activePlayer}`], 480);
-            scrollDownToTarget(document.getElementById('btn-action-draw') || bubble);
+            startSequentialCoachmarkHighlight([`#pile-deck-${activePlayer}`, `#hand-${activePlayer}`], 480);
+            scrollDownToTarget(document.getElementById(`pile-deck-${activePlayer}`) || bubble);
             return;
         }
 
@@ -978,12 +1070,12 @@ function renderCoachmarks() {
             const hasDiscardCards = discards[activePlayer] && discards[activePlayer].length > 0;
             badgeEl.innerText = 'Turno 2 • Acción 2/4: Recup. 2';
             textEl.innerText = hasDiscardCards
-                ? 'Recup. 2 (1⚡) mueve cartas de tu Descarte hacia tu Mazo. Mirá el orden iluminado y tocá "Siguiente".'
-                : 'Recup. 2 (1⚡) mueve cartas del Descarte al Mazo (ahora no tenés descartes). Tocá "Siguiente".';
+                ? 'Recup. 2 (1⚡) está dentro de tu Descarte y mueve cartas hacia tu Mazo. Mirá el orden iluminado y tocá "Siguiente".'
+                : 'Recup. 2 (1⚡) está en tu Descarte y mueve cartas al Mazo (ahora no tenés descartes). Tocá "Siguiente".';
             bubble.classList.remove('hidden');
             if (nextBtn) nextBtn.classList.remove('hidden');
-            startSequentialCoachmarkHighlight(['#btn-action-recover', `#pile-discard-${activePlayer}`, `#pile-deck-${activePlayer}`], 480);
-            scrollDownToTarget(document.getElementById('btn-action-recover') || bubble);
+            startSequentialCoachmarkHighlight([`#pile-discard-${activePlayer}`, `#pile-deck-${activePlayer}`], 480);
+            scrollDownToTarget(document.getElementById(`pile-discard-${activePlayer}`) || bubble);
             return;
         }
 
@@ -1123,7 +1215,7 @@ function renderCoachmarks() {
 
     if (hasOwnedCardOnBoard || currentEnergy < 2) {
         badgeEl.innerText = 'Guía 3/3 • Puntaje y Turno';
-        textEl.innerText = 'Sumá puntos controlando gemas y combos hasta llegar a la meta, y pasá el turno cuando termines.';
+        textEl.innerText = 'Sumá puntos controlando gemas y tríos hasta llegar a la meta, y pasá el turno cuando termines.';
         bubble.classList.remove('hidden');
         const btnPass = document.getElementById('btn-pass-turn');
         if (btnPass && !btnPass.classList.contains('hidden')) {
@@ -1833,6 +1925,9 @@ function closeGemInfoModal() {
 function switchGameMode(mode) {
     playSound('click');
     triggerVibrate(25);
+    if (mode !== 'demo' && isDemoRegressionActive() && window.DemoRegression && typeof window.DemoRegression.stop === 'function') {
+        window.DemoRegression.stop();
+    }
     gameMode = mode;
     const btnOnline = document.getElementById('btn-mode-online');
     const btnAi = document.getElementById('btn-mode-ai');
@@ -1855,7 +1950,15 @@ function switchGameMode(mode) {
     render();
 }
 
-function shuffle(array) { return [...array].sort(() => Math.random() - 0.5); }
+// Barajado Fisher-Yates sin sesgo estadístico
+function shuffle(array) {
+    const arr = Array.isArray(array) ? array.slice() : [];
+    for (let i = arr.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+    return arr;
+}
 
 function generateBalancedDeck() {
     const globals = [5, 5, 6, 6, 7, 7, 8, 8, 9];
@@ -1988,7 +2091,7 @@ function applyGemDeployEffect(gem, player, boardIdx) {
     if (!condMet) return { logText: '', energyDelta: 0 };
 
     if (gem.id === 'violeta') {
-        return { logText: ` 🟣 [+1⚡]`, energyDelta: 1 };
+        return { logText: ` 🟣 [+1⚡ Amatista]`, energyDelta: 1 };
     }
 
     if (gem.id === 'verde') {
@@ -2040,6 +2143,10 @@ function splitTCGDeck(fullDeck) {
 function startAIGame() {
     playSound('click');
     triggerVibrate(40);
+    if (isDemoRegressionActive() && window.DemoRegression && typeof window.DemoRegression.stop === 'function') {
+        window.DemoRegression.stop();
+    }
+    gameMode = 'ai';
     const diffSelect = document.getElementById('ai-difficulty');
     aiDifficulty = diffSelect ? diffSelect.value : 'normal';
     myRole = 'red';
@@ -2081,6 +2188,10 @@ function startAIGame() {
 function createRoom() {
     playSound('click');
     triggerVibrate(40);
+    if (isDemoRegressionActive() && window.DemoRegression && typeof window.DemoRegression.stop === 'function') {
+        window.DemoRegression.stop();
+    }
+    gameMode = 'online';
     isTutorialSession = false;
     tutorialStep = 0;
     tutorialTurnCount = 1;
@@ -2124,6 +2235,10 @@ function shareRoomLink() {
 function joinRoom() {
     playSound('click');
     triggerVibrate(40);
+    if (isDemoRegressionActive() && window.DemoRegression && typeof window.DemoRegression.stop === 'function') {
+        window.DemoRegression.stop();
+    }
+    gameMode = 'online';
     isTutorialSession = false;
     tutorialStep = 0;
     tutorialTurnCount = 1;
@@ -2201,6 +2316,7 @@ function createInitialGameState() {
     lastTurnNotified = null;
     isMapamundiActive = false;
     isDiagonalActive = false;
+    revealOpponentHand = { red: false, blue: false };
 
     let initialLog = "Configura tu partida en el menú ⚙️.";
     if (gameMode === 'ai') {
@@ -2212,7 +2328,7 @@ function createInitialGameState() {
     }
 
     return {
-        board: Array(9).fill(false),
+        board: Array(9).fill(null),
         revealedBoardGems: Array(9).fill(false),
         gems: shuffledGemTypes,
         turn: 'red',
@@ -2227,12 +2343,103 @@ function createInitialGameState() {
         hands: { red: handRed, blue: handBlue },
         decks: { red: fullDeckRed, blue: fullDeckBlue },
         discards: { red: [], blue: [] },
+        revealOpponentHand: { red: false, blue: false },
         lastLog: initialLog,
         logHistory: []
     };
 }
 
+function triggerIncomingAttackAnimation(prevBoard, nextBoard, prevTurn, incomingLog) {
+    if (!Array.isArray(prevBoard) || !Array.isArray(nextBoard)) return;
+    const logStr = String(incomingLog || '');
+    const isAttackLog = logStr.includes('Ataque exitoso') || logStr.includes('atacó y capturó') || logStr.includes('⚔️');
+    if (!isAttackLog) return;
+
+    let toIdx = -1;
+    let fromIdx = -1;
+
+    for (let i = 0; i < 9; i++) {
+        const before = prevBoard[i];
+        const after = nextBoard[i];
+        if (before && !after) {
+            fromIdx = i;
+        }
+        if (after && (!before || before.owner !== after.owner || before.val !== after.val)) {
+            toIdx = i;
+        }
+    }
+
+    if (toIdx === -1) return;
+
+    const gridEl = document.getElementById('dynamic-grid');
+    if (!gridEl) return;
+
+    const toroidalVisual = isToroidalOptionEnabled() && isMapamundiActive;
+    const toVisualIdx = toroidalVisual
+        ? (Math.floor(toIdx / 3) + 1) * 5 + ((toIdx % 3) + 1)
+        : toIdx;
+    const targetNode = gridEl.children ? gridEl.children[toVisualIdx] : null;
+
+    const runImpactFX = () => {
+        playSound('hit');
+        triggerVibrate(60);
+        const gameContainer = document.getElementById('game-container');
+        if (gameContainer) {
+            gameContainer.classList.remove('screen-shake');
+            void gameContainer.offsetWidth;
+            gameContainer.classList.add('screen-shake');
+            setTimeout(() => gameContainer.classList.remove('screen-shake'), 300);
+        }
+        if (targetNode) {
+            targetNode.classList.remove('anim-target-hit');
+            void targetNode.offsetWidth;
+            targetNode.classList.add('anim-target-hit');
+            setTimeout(() => targetNode.classList.remove('anim-target-hit'), 350);
+            spawnConquestParticles(targetNode, prevTurn || 'blue');
+        }
+    };
+
+    if (fromIdx !== -1 && targetNode) {
+        const fromVisualIdx = toroidalVisual
+            ? (Math.floor(fromIdx / 3) + 1) * 5 + ((fromIdx % 3) + 1)
+            : fromIdx;
+        const attackerNode = gridEl.children ? gridEl.children[fromVisualIdx] : null;
+
+        if (attackerNode) {
+            playSound('fly');
+            const attackerRect = attackerNode.getBoundingClientRect();
+            const targetRect = targetNode.getBoundingClientRect();
+            const gridRect = gridEl.getBoundingClientRect();
+
+            const proj = document.createElement('div');
+            proj.className = `flying-projectile card-${prevTurn || 'blue'}`;
+            proj.innerHTML = `<span style="font-size: 0.9rem; font-weight: 900; color: white;">⚔️</span>`;
+            proj.style.left = `${attackerRect.left - gridRect.left}px`;
+            proj.style.top = `${attackerRect.top - gridRect.top}px`;
+            proj.style.transform = `translate(0, 0) scale(1)`;
+            gridEl.appendChild(proj);
+
+            const dx = targetRect.left - attackerRect.left;
+            const dy = targetRect.top - attackerRect.top;
+
+            void proj.offsetWidth;
+            proj.style.transform = `translate(${dx}px, ${dy}px) scale(1.1)`;
+
+            setTimeout(() => {
+                proj.remove();
+                runImpactFX();
+            }, 350);
+            return;
+        }
+    }
+
+    runImpactFX();
+}
+
 function applyGameState(data) {
+    const prevBoardSnapshot = Array.isArray(board) ? board.map(c => c ? { ...c } : null) : [];
+    const prevTurnSnapshot = turn;
+
     board = (data.board || Array(9).fill(false)).map(item => item === false ? null : item);
     revealedBoardGems = data.revealedBoardGems || Array(9).fill(false);
     gems = (data.gems && data.gems.length === 9) ? data.gems : shuffle(GEM_TYPES);
@@ -2254,6 +2461,7 @@ function applyGameState(data) {
     hands = data.hands || { red: [], blue: [] };
     decks = data.decks || { red: [], blue: [] };
     discards = data.discards || { red: [], blue: [] };
+    revealOpponentHand = data.revealOpponentHand || { red: false, blue: false };
     actionLogHistory = data.logHistory || [];
 
     if (!hands.red) hands.red = []; if (!hands.blue) hands.blue = [];
@@ -2267,13 +2475,14 @@ function applyGameState(data) {
         logEl.innerText = data.lastLog;
     }
     render();
+    triggerIncomingAttackAnimation(prevBoardSnapshot, board, prevTurnSnapshot, data.lastLog);
     checkGameOver();
 }
 
 function listenRoomState() {
     if (!roomRef || gameMode !== 'online') return;
     roomRef.on('value', (snapshot) => {
-        if (isSyncing) return;
+        if (isSyncing || isDemoRegressionActive()) return;
         const data = snapshot.val();
         if (!data) return;
         applyGameState(data);
@@ -2290,6 +2499,11 @@ function syncGameState(logText) {
     const logEl = document.getElementById('log-message');
     if (logEl) logEl.innerText = logText || "";
     render();
+
+    if (isDemoRegressionActive()) {
+        return;
+    }
+
     checkGameOver();
 
     if (gameMode === 'ai') {
@@ -2315,6 +2529,7 @@ function syncGameState(logText) {
         usedYellowEnergyBonusThisTurn: usedYellowEnergyBonusThisTurn,
         usedBlackEnergyBonusThisTurn: usedBlackEnergyBonusThisTurn,
         hands: hands, decks: decks, discards: discards,
+        revealOpponentHand: revealOpponentHand,
         lastLog: logText, logHistory: actionLogHistory
     }).then(() => {
         setTimeout(() => { isSyncing = false; }, 150);
@@ -2322,6 +2537,7 @@ function syncGameState(logText) {
 }
 
 function isMyTurn() {
+    if (isDemoRegressionActive()) return false;
     if (gameMode === 'ai') return turn === 'red';
     if (!myRole) { alert("Primero crea o únete a una sala en el menú de configuración (⚙️)."); return false; }
     if (turn !== myRole) {
@@ -2706,6 +2922,7 @@ function inspectBoardAfterVictory() {
 }
 
 function executeAITurn() {
+    if (isDemoRegressionActive()) return;
     if (turn !== 'blue' || gameMode !== 'ai') return;
 
     const isBoardFull = board.every(c => c !== null);
@@ -2760,6 +2977,8 @@ function executeAITurn() {
 
     startTurn('red');
 }
+
+window.executeAITurn = executeAITurn;
 
 function findBestAIAttack() {
     if (currentEnergy < 1) return null;
@@ -2822,6 +3041,7 @@ function aiPlayCard(handIdx, boardIdx) {
     playSound('fly');
     triggerVibrate(35);
     const card = hands.blue[handIdx];
+    const baseCost = typeof card.energyCost === 'number' ? card.energyCost : 2;
     const playCost = getCardPlayEnergyCost(card, 'blue');
     currentEnergy -= playCost;
     const gem = gems[boardIdx] || GEM_TYPES[0];
@@ -2833,7 +3053,7 @@ function aiPlayCard(handIdx, boardIdx) {
         specialDir: card.specialDir,
         powerCondition: card.powerCondition,
         powerEffect: card.powerEffect,
-        energyCost: playCost,
+        energyCost: baseCost,
         targetGemId: card.targetGemId || null,
         owner: 'blue', gemRevealed: gem, isProtected: gem.protected || false
     };
@@ -2843,7 +3063,8 @@ function aiPlayCard(handIdx, boardIdx) {
     newlyDrawnCardIndex.blue = null;
     newlyDeployedCellIndex = boardIdx;
 
-    let logText = `🤖 IA jugó en ${gem.name}! (-${playCost}⚡)`;
+    const discountNote = playCost < baseCost ? ` 🗡️ [Filo: -1⚡]` : '';
+    let logText = `🤖 IA jugó en ${gem.name}! (-${playCost}⚡)${discountNote}`;
 
     const tcgRes = triggerTCGPower(playedCard, board, 'blue', currentEnergy, decks, hands, discards, boardIdx);
     const activeBoardIdx = typeof tcgRes.finalBoardIndex === 'number' ? tcgRes.finalBoardIndex : boardIdx;
@@ -2984,6 +3205,7 @@ function cancelAttack() {
 }
 
 function playCard(index) {
+    const baseCost = typeof selectedCard.energyCost === 'number' ? selectedCard.energyCost : 2;
     const playCost = getCardPlayEnergyCost(selectedCard, turn);
     if (currentEnergy < playCost) {
         triggerVibrate([30, 30]);
@@ -3000,7 +3222,7 @@ function playCard(index) {
         specialDir: selectedCard.specialDir,
         powerCondition: selectedCard.powerCondition,
         powerEffect: selectedCard.powerEffect,
-        energyCost: playCost,
+        energyCost: baseCost,
         targetGemId: selectedCard.targetGemId || null,
         owner: turn, gemRevealed: gem,
         isProtected: gem.protected || false
@@ -3015,7 +3237,8 @@ function playCard(index) {
     }
     triggerVibrate(35);
 
-    let logText = `${turn === 'red' ? 'Rojo' : 'Azul'} jugó en ${gem.name}! (-${playCost}⚡)`;
+    const discountNote = playCost < baseCost ? ` 🗡️ [Filo: -1⚡]` : '';
+    let logText = `${turn === 'red' ? 'Rojo' : 'Azul'} jugó en ${gem.name}! (-${playCost}⚡)${discountNote}`;
 
     const tcgRes = triggerTCGPower(playedCard, board, turn, currentEnergy, decks, hands, discards, index);
     const activeBoardIdx = typeof tcgRes.finalBoardIndex === 'number' ? tcgRes.finalBoardIndex : index;
@@ -3038,6 +3261,22 @@ function playCard(index) {
 
     selectedCard = null; selectedHandIndex = null;
     syncGameState(logText);
+}
+
+function actionDrawCardForPlayer(player = turn) {
+    if (isDemoRegressionActive()) return;
+    if (gameMode === 'ai' && player !== 'red' && turn !== 'blue') return;
+    if (gameMode === 'online' && myRole && player !== myRole) return;
+    if (player !== turn && !isMyTurn()) return;
+    actionDrawCard();
+}
+
+function actionRecoverDiscardForPlayer(player = turn) {
+    if (isDemoRegressionActive()) return;
+    if (gameMode === 'ai' && player !== 'red' && turn !== 'blue') return;
+    if (gameMode === 'online' && myRole && player !== myRole) return;
+    if (player !== turn && !isMyTurn()) return;
+    actionRecoverDiscard();
 }
 
 function actionDrawCard() {
@@ -3231,878 +3470,980 @@ function executeAttack(dir) {
     const attackerNode = gridNodes[attackerVisualIdx];
     const targetNode = gridNodes[targetVisualIdx];
 
-    if (!attackerNode || !targetNode) {
-        processAttackLogic(idx, targetIdx, dir, oppSide);
-        return;
-    }
+    if (attackerNode && targetNode) {
+        const attackerRect = attackerNode.getBoundingClientRect();
+        const targetRect = targetNode.getBoundingClientRect();
+        const gridRect = gridEl.getBoundingClientRect();
 
-    const sourceRect = attackerNode.getBoundingClientRect();
-    const targetRect = targetNode.getBoundingClientRect();
-    const boardRect = gridEl.getBoundingClientRect();
+        const proj = document.createElement('div');
+        proj.className = `flying-projectile card-${turn}`;
+        proj.innerHTML = `<span style="font-size: 0.9rem; font-weight: 900; color: white;">⚔️</span>`;
+        proj.style.left = `${attackerRect.left - gridRect.left}px`;
+        proj.style.top = `${attackerRect.top - gridRect.top}px`;
+        proj.style.transform = `translate(0, 0) scale(1)`;
+        gridEl.appendChild(proj);
 
-    const deltaX = targetRect.left - sourceRect.left;
-    const deltaY = targetRect.top - sourceRect.top;
+        const dx = (targetRect.left - attackerRect.left);
+        const dy = (targetRect.top - attackerRect.top);
 
-    const isToroidalWrap = toroidalVisual && (
-        (dir === 'top' && Math.floor(idx / 3) === 0) ||
-        (dir === 'bottom' && Math.floor(idx / 3) === 2) ||
-        (dir === 'left' && (idx % 3) === 0) ||
-        (dir === 'right' && (idx % 3) === 2) ||
-        dir.includes('top-left') || dir.includes('top-right') || dir.includes('bottom-left') || dir.includes('bottom-right')
-    );
-
-    const flyer = document.createElement('div');
-    flyer.className = `flying-projectile ${board[idx].owner === 'red' ? 'card-red' : 'card-blue'}`;
-    flyer.style.left = `${sourceRect.left - boardRect.left}px`;
-    flyer.style.top = `${sourceRect.top - boardRect.top}px`;
-    flyer.style.width = `${sourceRect.width}px`;
-    flyer.style.height = `${sourceRect.height}px`;
-
-    flyer.innerHTML = attackerNode.innerHTML;
-    const boardWrapper = document.getElementById('board-wrapper');
-    if (boardWrapper) boardWrapper.appendChild(flyer);
-
-    attackerNode.style.opacity = '0';
-
-    requestAnimationFrame(() => {
-        if (isToroidalWrap) {
-            let outX = 0, outY = 0;
-            if (dir.includes('top')) outY = -sourceRect.height * 1.5;
-            if (dir.includes('bottom')) outY = sourceRect.height * 1.5;
-            if (dir.includes('left')) outX = -sourceRect.width * 1.5;
-            if (dir.includes('right')) outX = sourceRect.width * 1.5;
-
-            flyer.style.transform = `translate3d(${outX}px, ${outY}px, 0) scale(0.6)`;
-            flyer.style.opacity = '0.2';
-
-            setTimeout(() => {
-                flyer.style.transition = 'none';
-                const inX = outX * -1;
-                const inY = outY * -1;
-                flyer.style.transform = `translate3d(${deltaX + inX}px, ${deltaY + inY}px, 0) scale(0.6)`;
-                flyer.style.opacity = '0.2';
-
-                requestAnimationFrame(() => {
-                    flyer.style.transition = 'transform 0.3s cubic-bezier(0.25, 1, 0.5, 1), opacity 0.3s ease-out';
-                    flyer.style.transform = `translate3d(${deltaX}px, ${deltaY}px, 0) scale(1.05)`;
-                    flyer.style.opacity = '1';
-                });
-            }, 200);
-        } else {
-            flyer.style.transform = `translate3d(${deltaX}px, ${deltaY}px, 0) scale(1.05)`;
-        }
-    });
-
-    setTimeout(() => {
-        playSound('hit');
-        triggerVibrate(50);
-        targetNode.classList.add('anim-target-hit');
-
-        const attVals = getEffectiveCardValues(idx);
-        if (attVals[dir] >= 8) {
-            const gameCont = document.getElementById('game-container');
-            if (gameCont) {
-                gameCont.classList.add('screen-shake');
-                setTimeout(() => gameCont.classList.remove('screen-shake'), 300);
-            }
-        }
+        void proj.offsetWidth;
+        proj.style.transform = `translate(${dx}px, ${dy}px) scale(1.1)`;
 
         setTimeout(() => {
-            flyer.remove();
-            attackerNode.style.opacity = '1';
+            proj.remove();
             processAttackLogic(idx, targetIdx, dir, oppSide);
-        }, 200);
-    }, isToroidalWrap ? 550 : 350);
+        }, 400);
+    } else {
+        processAttackLogic(idx, targetIdx, dir, oppSide);
+    }
 }
 
 function processAttackLogic(idx, targetIdx, dir, oppSide) {
     currentEnergy -= 1;
+    const attacker = board[idx];
+    const defender = board[targetIdx];
     const attVals = getEffectiveCardValues(idx);
     const defVals = getEffectiveCardValues(targetIdx);
 
-    const attackVal = attVals[dir];
-    const defenseVal = defVals[oppSide];
-    let attackMsg = "";
+    const isSuccess = attVals[dir] > defVals[oppSide];
+    let logText = "";
 
-    const controlledBeforeAttack = board.filter(c => c !== null && c.owner === turn && c.gemRevealed).map(c => c.gemRevealed.id);
-    const hasRedBeforeAttack = controlledBeforeAttack.includes('rojo');
-    const hasRubíCardEffect = board.some(c => c !== null && c.owner === turn && c.hasTCGRubyEffect);
+    const gridEl = document.getElementById('dynamic-grid');
+    const toroidalVisual = isToroidalOptionEnabled() && isMapamundiActive;
+    const targetVisualIdx = toroidalVisual
+        ? (Math.floor(targetIdx / 3) + 1) * 5 + ((targetIdx % 3) + 1)
+        : targetIdx;
+    const targetNode = (gridEl && gridEl.children) ? gridEl.children[targetVisualIdx] : null;
 
-    if (attackVal > defenseVal) {
-        const defender = board[targetIdx];
-        discards[defender.owner].push(defender);
-        const attackerCard = board[idx];
-        const targetGem = gems[targetIdx] || GEM_TYPES[0];
+    if (isSuccess && attacker && defender) {
+        playSound('hit');
+        triggerVibrate(60);
+        const gameContainer = document.getElementById('game-container');
+        if (gameContainer) {
+            gameContainer.classList.remove('screen-shake');
+            void gameContainer.offsetWidth;
+            gameContainer.classList.add('screen-shake');
+            setTimeout(() => gameContainer.classList.remove('screen-shake'), 300);
+        }
+
+        if (targetNode) {
+            targetNode.classList.remove('anim-target-hit');
+            void targetNode.offsetWidth;
+            targetNode.classList.add('anim-target-hit');
+            setTimeout(() => targetNode.classList.remove('anim-target-hit'), 350);
+            spawnConquestParticles(targetNode, turn);
+        }
+
+        const oldOwner = defender.owner;
+        const discardedCard = {
+            val: defender.val,
+            top: defender.top,
+            right: defender.right,
+            bottom: defender.bottom,
+            left: defender.left,
+            specialDir: defender.specialDir,
+            powerCondition: defender.powerCondition,
+            powerEffect: defender.powerEffect,
+            energyCost: defender.energyCost,
+            targetGemId: defender.targetGemId || null
+        };
+
+        if (!discards[oldOwner]) discards[oldOwner] = [];
+        discards[oldOwner].push(discardedCard);
+
+        const destGem = gems[targetIdx] || defender.gemRevealed || GEM_TYPES[0];
+        revealedBoardGems[idx] = true;
         revealedBoardGems[targetIdx] = true;
 
-        attackerCard.gemRevealed = targetGem;
-        attackerCard.isProtected = (targetGem.protected || attackerCard.diamondTempShield) || false;
+        const movingCard = {
+            ...attacker,
+            gemRevealed: destGem,
+            isProtected: Boolean((destGem && destGem.protected) || attacker.diamondTempShield)
+        };
 
-        board[targetIdx] = attackerCard;
+        board[targetIdx] = movingCard;
         board[idx] = null;
-        newlyDeployedCellIndex = null;
+        newlyDeployedCellIndex = targetIdx;
 
-        const toroidalVisual = isToroidalOptionEnabled() && isMapamundiActive;
-        let targetVisualIdx = targetIdx;
-        if (toroidalVisual) {
-            const rTo = Math.floor(targetIdx / 3) + 1;
-            const cTo = (targetIdx % 3) + 1;
-            targetVisualIdx = rTo * 5 + cTo;
-        }
-        const gridEl = document.getElementById('dynamic-grid');
-        if (gridEl && gridEl.children[targetVisualIdx]) {
-            spawnConquestParticles(gridEl.children[targetVisualIdx], turn);
+        logText = `⚔️ ¡Ataque exitoso! ${turn === 'red' ? 'Rojo' : 'Azul'} envió al descarte la carta de ${oldOwner === 'red' ? 'Rojo' : 'Azul'} y avanzó a ${destGem.name} (${attVals[dir]} vs ${defVals[oppSide]}).`;
+
+        if (isTutorialSession && turn === 'red' && tutorialStep === 1) {
+            didStepTwoAttack = true;
+            tutorialStep = 2;
         }
 
-        attackMsg = `⚔️ ¡ATAQUE EXITOSO! Conquistó ${targetGem.name} (-1⚡).`;
+        const controlledGemIds = board.filter(c => c !== null && c.owner === turn && c.gemRevealed).map(c => c.gemRevealed.id);
+        const hasRubyCardEffect = board.some(c => c !== null && c.owner === turn && c.hasTCGRubyEffect);
 
-        const gemDeployRes = applyGemDeployEffect(targetGem, turn, targetIdx);
-        if (gemDeployRes.logText) attackMsg += gemDeployRes.logText;
-        if (gemDeployRes.energyDelta) {
-            currentEnergy += gemDeployRes.energyDelta;
-            spawnEnergyParticles();
-        }
-
-        if ((hasRedBeforeAttack || hasRubíCardEffect) && !usedRedEnergyBonusThisTurn) {
+        if ((controlledGemIds.includes('rojo') || hasRubyCardEffect) && !usedRedEnergyBonusThisTurn) {
             usedRedEnergyBonusThisTurn = true;
             currentEnergy += 1;
             spawnEnergyParticles();
-            attackMsg += ` 🔴 [+1⚡ Bonus Rubí]`;
+            logText += ` 🔴 [+1⚡ Bonus Rubí]`;
         }
-
-        syncPermanentBoardEffects();
     } else {
-        attackMsg = `🛡️ ATAQUE FALLIDO (${attackVal} vs ${defenseVal}) (-1⚡).`;
+        playSound('click');
+        triggerVibrate(25);
+        logText = `🛡️ Defensa exitosa: ${attVals[dir]} vs ${defVals[oppSide]}.`;
+        if (isTutorialSession && turn === 'red' && tutorialStep === 1) {
+            tutorialStep = 2;
+        }
     }
 
-    if (isTutorialSession && turn === 'red' && tutorialStep === 1) {
-        didStepTwoAttack = true;
-        tutorialStep = 2;
-    }
+    syncPermanentBoardEffects();
 
     selectedBoardIndex = null;
-    selectedCard = null;
-    selectedHandIndex = null;
-    isInspectMode = false;
-
-    syncGameState(attackMsg);
+    const atkPanel = document.getElementById('attack-panel');
+    if (atkPanel) atkPanel.classList.add('hidden');
+    syncGameState(logText);
 }
 
-function getActiveCombosDetails(player) {
-    const controlledCards = board.map((c, i) => (c !== null && c.owner === player && c.gemRevealed) ? { idx: i, id: c.gemRevealed.id } : null).filter(Boolean);
-    const gemIds = controlledCards.map(c => c.id);
-    const hasAll = (arr) => arr.every(item => gemIds.includes(item));
+// Combos originales por control de gemas (5 tríos)
+function getGemTrioCombosForPlayer(player) {
+    const controlledGemIndicesById = {};
 
-    const active = [];
-    if (hasAll(['azul', 'verde', 'violeta'])) active.push({ name: 'Trinidad Arcana', pts: 1 });
-    if (hasAll(['rojo', 'amarillo', 'naranja'])) active.push({ name: 'Furia Elemental', pts: 1 });
-    if (hasAll(['rojo', 'azul', 'amarillo'])) active.push({ name: 'Trinidad Primaria', pts: 1 });
-    if (hasAll(['verde', 'naranja', 'violeta'])) active.push({ name: 'Dominio Místico', pts: 1 });
-    if (hasAll(['blanco', 'negro', 'marron'])) active.push({ name: 'Trinidad Absoluta', pts: 2 });
-    return active;
-}
-
-function countPlayerCombos(player) {
-    return getActiveCombosDetails(player).reduce((sum, c) => sum + c.pts, 0);
-}
-
-function getComboCardsIndices(player) {
-    const controlledCards = board.map((c, i) => (c !== null && c.owner === player && c.gemRevealed) ? { idx: i, id: c.gemRevealed.id } : null).filter(Boolean);
-    const activeCombos = getActiveCombosDetails(player);
-
-    const comboMap = {
-        'Trinidad Arcana': ['azul', 'verde', 'violeta'],
-        'Furia Elemental': ['rojo', 'amarillo', 'naranja'],
-        'Trinidad Primaria': ['rojo', 'azul', 'amarillo'],
-        'Dominio Místico': ['verde', 'naranja', 'violeta'],
-        'Trinidad Absoluta': ['blanco', 'negro', 'marron']
-    };
-
-    const comboGemIds = new Set();
-    activeCombos.forEach(c => {
-        if (comboMap[c.name]) comboMap[c.name].forEach(g => comboGemIds.add(g));
+    board.forEach((cell, cellIdx) => {
+        if (cell && cell.owner === player && cell.gemRevealed && cell.gemRevealed.id) {
+            const gemId = cell.gemRevealed.id;
+            if (!controlledGemIndicesById[gemId]) {
+                controlledGemIndicesById[gemId] = [];
+            }
+            controlledGemIndicesById[gemId].push(cellIdx);
+        }
     });
 
-    return controlledCards.filter(c => comboGemIds.has(c.id)).map(c => c.idx);
+    const combos = [];
+    GEM_TRIO_COMBOS.forEach((trio) => {
+        const hasAll = trio.gems.every(gId => controlledGemIndicesById[gId] && controlledGemIndicesById[gId].length > 0);
+        if (hasAll) {
+            const cells = trio.gems.flatMap(gId => controlledGemIndicesById[gId]);
+            combos.push({
+                name: `${trio.name} (+${trio.pts})`,
+                pts: trio.pts,
+                cells
+            });
+        }
+    });
+
+    return combos;
 }
 
 function getPlayerTotalScore(player) {
-    const controlledCards = board.filter(c => c !== null && c.owner === player && c.gemRevealed);
-    const controlledGems = controlledCards.map(c => c.gemRevealed);
-    const gemPts = controlledGems.reduce((sum, g) => sum + (g.pts || 0), 0);
-    return gemPts + countPlayerCombos(player);
+    const gemPts = board.reduce((acc, cell) => {
+        if (cell && cell.owner === player && cell.gemRevealed) {
+            return acc + (cell.gemRevealed.pts || 0);
+        }
+        return acc;
+    }, 0);
+
+    const combos = getGemTrioCombosForPlayer(player);
+    const comboPts = combos.reduce((acc, c) => acc + c.pts, 0);
+
+    return gemPts + comboPts;
 }
 
 function checkGameOver() {
+    if (isDemoRegressionActive()) {
+        const btnClaimDemo = document.getElementById('btn-claim-victory');
+        if (btnClaimDemo) btnClaimDemo.classList.add('hidden');
+        return;
+    }
+
     const redTotal = getPlayerTotalScore('red');
     const blueTotal = getPlayerTotalScore('blue');
+    const isBoardFull = board.every(c => c !== null);
+    const anyAttackPossible = checkIfAnyAttackPossible();
+
+    const btnClaim = document.getElementById('btn-claim-victory');
+    if (btnClaim) {
+        if (isBoardFull && !anyAttackPossible) {
+            btnClaim.classList.remove('hidden');
+        } else {
+            btnClaim.classList.add('hidden');
+        }
+    }
+
+    const winModal = document.getElementById('game-over-modal');
+    if (winModal && winModal.style.display === 'flex') return;
 
     if (redTotal >= TARGET_SCORE || blueTotal >= TARGET_SCORE) {
-        const title = "¡Fin del Duelo!";
-        const winnerText = redTotal >= TARGET_SCORE ? "Jugador Rojo" : "Jugador Azul";
-        const winningScore = redTotal >= TARGET_SCORE ? redTotal : blueTotal;
-        const detail = `¡Victoria de ${winnerText} con ${winningScore} puntos!\n(Rojo: ${redTotal} - Azul: ${blueTotal})`;
+        if (redTotal > blueTotal) {
+            triggerVictoryModal("🏆 ¡Victoria del Jugador Rojo!", `Alcanzó ${redTotal} puntos (Meta: ${TARGET_SCORE}) frente a los ${blueTotal} del rival.`);
+        } else if (blueTotal > redTotal) {
+            triggerVictoryModal("🏆 ¡Victoria del Jugador Azul!", `Alcanzó ${blueTotal} puntos (Meta: ${TARGET_SCORE}) frente a los ${redTotal} del rival.`);
+        } else {
+            triggerVictoryModal("🤝 ¡Empate Épico!", `Ambos alcanzaron ${redTotal} puntos simultáneamente.`);
+        }
+        return;
+    }
 
-        triggerVictoryModal(title, detail);
-    } else {
-        const winModal = document.getElementById('game-over-modal');
-        if (winModal) winModal.style.display = 'none';
+    if (isBoardFull && !anyAttackPossible && gameMode === 'ai') {
+        claimVictory();
     }
 }
 
 function resetGame() {
     playSound('click');
-    triggerVibrate(30);
+    triggerVibrate(40);
     const winModal = document.getElementById('game-over-modal');
     if (winModal) winModal.style.display = 'none';
     const analysisBar = document.getElementById('analysis-bar');
     if (analysisBar) analysisBar.style.display = 'none';
-
-    newlyDrawnCardIndex = { red: null, blue: null };
-    discardingCardInfo = { player: null, cardIndex: null };
-    newlyDeployedCellIndex = null;
     lastTurnNotified = null;
-    isMapamundiActive = false;
-    isDiagonalActive = false;
-    actionLogHistory = [];
-    if (gameMode === 'ai') startAIGame();
-    else if (roomRef) {
-        const initialState = createInitialGameState();
+
+    if (isDemoRegressionActive() && window.DemoRegression && typeof window.DemoRegression.stop === 'function') {
+        window.DemoRegression.stop();
+        return;
+    }
+
+    if (isTutorialSession) {
+        enableSpecialAttackModesForTutorial();
+        tutorialStep = 0;
+        tutorialTurnCount = 1;
+        didStepTwoAttack = false;
+        tutorialTurn2DoneWaitingNextTurn = false;
+        tutorialTurn3DoneWaitingNextTurn = false;
+        applyGameState(createTutorialGameState());
+        return;
+    }
+
+    const initialState = createInitialGameState();
+    applyGameState(initialState);
+    if (gameMode === 'online' && roomRef) {
         roomRef.set(initialState);
-    } else {
-        const initialState = createInitialGameState();
-        applyGameState(initialState);
+    } else if (gameMode === 'ai') {
+        syncGameState(`Nueva partida vs IA (${aiDifficulty}). ¡Tu turno!`);
     }
 }
 
-function showTurnBanner(player) {
-    const container = document.getElementById('game-container');
-    if (!container) return;
-    const existingBanner = container.querySelector('.turn-banner');
-    if (existingBanner) existingBanner.remove();
+function renderPlayerPiles(player, isHumanTurnForPlayer) {
+    const discardBox = document.getElementById(`pile-discard-${player}`);
+    const deckBox = document.getElementById(`pile-deck-${player}`);
+    if (!discardBox || !deckBox) return;
 
-    const banner = document.createElement('div');
-    banner.className = 'turn-banner';
-    const isRed = player === 'red';
-    banner.style.color = isRed ? '#f43f5e' : '#38bdf8';
-    banner.style.borderColor = isRed ? '#f43f5e' : '#38bdf8';
-    banner.innerText = isRed ? '⚔️ TURNO ROJO ⚔️' : '⚔️ TURNO AZUL ⚔️';
+    const discardCount = (discards[player] && discards[player].length) || 0;
+    const deckCount = (decks[player] && decks[player].length) || 0;
+    const sideLocked = isTutorialSession && player === 'red' && isTutorialSideActionLocked();
 
-    container.appendChild(banner);
-    setTimeout(() => { if (banner) banner.remove(); }, 1200);
+    const controlledGemIds = board
+        .filter(c => c !== null && c.owner === player && c.gemRevealed)
+        .map(c => c.gemRevealed.id);
+
+    const hasZafiroBonus = player === turn &&
+        (controlledGemIds.includes('azul') || board.some(c => c !== null && c.owner === player && c.hasTCGZafiroEffect)) &&
+        !usedBlueEnergyBonusThisTurn;
+
+    const hasTopacioBonus = player === turn &&
+        (controlledGemIds.includes('amarillo') || board.some(c => c !== null && c.owner === player && c.hasTCGTopacioEffect)) &&
+        !usedYellowEnergyBonusThisTurn;
+
+    discardBox.classList.toggle('empty-pile', discardCount === 0);
+    deckBox.classList.toggle('empty-pile', deckCount === 0);
+
+    const canRecover = isHumanTurnForPlayer && currentEnergy >= 1 && discardCount > 0 && !sideLocked;
+    const canDraw = isHumanTurnForPlayer && currentEnergy >= 1 && deckCount > 0 && !sideLocked;
+
+    const recoverBtnId = (gameMode === 'ai' && player === 'red') || (gameMode === 'online' && player === myRole)
+        ? ' id="btn-action-recover"'
+        : '';
+    const drawBtnId = (gameMode === 'ai' && player === 'red') || (gameMode === 'online' && player === myRole)
+        ? ' id="btn-action-draw"'
+        : '';
+
+    const recoverBonusTag = hasTopacioBonus ? `<span class="pile-bonus-tag">⚡+1</span>` : '';
+    const drawBonusTag = hasZafiroBonus ? `<span class="pile-bonus-tag">⚡+1</span>` : '';
+
+    discardBox.innerHTML = `
+        <div class="pile-header-row">
+            <span>Desc.</span>
+            <span id="discard-count-${player}" class="count">${discardCount}</span>
+            ${recoverBonusTag}
+        </div>
+        <button type="button"${recoverBtnId} data-pile-player="${player}" data-pile-action="recover" class="pile-action-btn recover-btn" ${!canRecover ? 'disabled' : ''} title="Recuperar hasta 2 cartas del descarte al mazo (1⚡)">↩ 1⚡</button>
+    `;
+
+    deckBox.innerHTML = `
+        <div class="pile-header-row">
+            <span>Mazo</span>
+            <span id="deck-count-${player}" class="count">${deckCount}</span>
+            ${drawBonusTag}
+        </div>
+        <button type="button"${drawBtnId} data-pile-player="${player}" data-pile-action="draw" class="pile-action-btn draw-btn" ${!canDraw ? 'disabled' : ''} title="Robar 1 carta del mazo a la mano (1⚡)">+1 1⚡</button>
+    `;
+
+    const recoverBtn = discardBox.querySelector('.pile-action-btn.recover-btn');
+    if (recoverBtn) {
+        recoverBtn.onclick = (e) => {
+            e.stopPropagation();
+            actionRecoverDiscardForPlayer(player);
+        };
+    }
+
+    const drawBtn = deckBox.querySelector('.pile-action-btn.draw-btn');
+    if (drawBtn) {
+        drawBtn.onclick = (e) => {
+            e.stopPropagation();
+            actionDrawCardForPlayer(player);
+        };
+    }
 }
 
-function renderDynamicGrid() {
-    const gridEl = document.getElementById('dynamic-grid');
-    if (!gridEl) return;
-    gridEl.innerHTML = '';
+function render() {
+    if (!Array.isArray(board) || board.length !== 9) {
+        board = Array(9).fill(null);
+    } else {
+        board = board.map(item => (item && item !== false && typeof item === 'object') ? item : null);
+    }
+    if (!Array.isArray(revealedBoardGems) || revealedBoardGems.length !== 9) {
+        revealedBoardGems = Array(9).fill(false);
+    }
+    if (!Array.isArray(gems) || gems.length !== 9) {
+        gems = shuffle(GEM_TYPES);
+    }
+    syncPermanentBoardEffects();
 
-    const isClassic = document.body.classList.contains('skin-classic');
-    const toroidalAllowed = isToroidalOptionEnabled();
-    const diagonalAllowed = isDiagonalOptionEnabled();
-    const showToroidalGrid = toroidalAllowed && isMapamundiActive;
-    const showDiagonalNums = diagonalAllowed && isDiagonalActive;
+    const turnInd = document.getElementById('turn-indicator');
+    const energyBadge = document.getElementById('energy-badge');
+    const scoreRedEl = document.getElementById('score-red');
+    const scoreBlueEl = document.getElementById('score-blue');
+    const progRed = document.getElementById('progress-red');
+    const progBlue = document.getElementById('progress-blue');
+    const tcgBadge = document.getElementById('tcg-mode-badge');
 
-    const redCombos = getActiveCombosDetails('red');
-    const blueCombos = getActiveCombosDetails('blue');
-    const redComboIndices = getComboCardsIndices('red');
-    const blueComboIndices = getComboCardsIndices('blue');
+    if (tcgBadge) {
+        const isTCG = isTCGModeEnabled();
+        const submode = getTCGSubmode();
+        const isAiTCG = gameMode === 'ai' && isAITCGModeEnabled();
+        if (isTCG) {
+            tcgBadge.innerText = submode === 'preset' ? 'TCG • PREASIGNADO' : 'TCG • CUSTOM';
+            tcgBadge.style.color = '#fbbf24';
+            tcgBadge.style.borderColor = 'rgba(251, 191, 36, 0.5)';
+            tcgBadge.style.background = 'rgba(251, 191, 36, 0.15)';
+        } else if (isAiTCG) {
+            tcgBadge.innerText = 'IA TCG';
+            tcgBadge.style.color = '#38bdf8';
+            tcgBadge.style.borderColor = 'rgba(56, 189, 248, 0.5)';
+            tcgBadge.style.background = 'rgba(56, 189, 248, 0.15)';
+        } else {
+            tcgBadge.innerText = 'NORMAL';
+            tcgBadge.style.color = '#94a3b8';
+            tcgBadge.style.borderColor = 'rgba(255, 255, 255, 0.2)';
+            tcgBadge.style.background = 'rgba(0, 0, 0, 0.3)';
+        }
+    }
+
+    if (turnInd) {
+        let turnText = `Turno: ${turn === 'red' ? 'Rojo' : 'Azul'}`;
+        if (gameMode === 'online' && myRole) {
+            turnText += (turn === myRole ? " (Tu turno)" : " (Rival)");
+        } else if (gameMode === 'ai') {
+            turnText += (turn === 'red' ? " (Vos)" : " (IA)");
+        } else if (gameMode === 'demo') {
+            turnText += " (Demo IA vs IA)";
+        }
+        turnInd.innerText = turnText;
+        turnInd.style.color = turn === 'red' ? '#f43f5e' : '#38bdf8';
+    }
+
+    if (energyBadge) {
+        energyBadge.innerText = `⚡ ${currentEnergy} / ${maxEnergy} ENERGÍA`;
+    }
+
+    if (lastTurnNotified !== null && lastTurnNotified !== turn) {
+        const banner = document.createElement('div');
+        banner.className = 'turn-banner';
+        banner.style.color = turn === 'red' ? '#f43f5e' : '#38bdf8';
+        banner.style.borderColor = turn === 'red' ? '#f43f5e' : '#38bdf8';
+        banner.innerText = `⚔️ TURNO DE ${turn === 'red' ? 'ROJO' : 'AZUL'}`;
+        const container = document.getElementById('game-container');
+        if (container) {
+            container.appendChild(banner);
+            setTimeout(() => banner.remove(), 1200);
+        }
+    }
+    lastTurnNotified = turn;
+
+    const redTotal = getPlayerTotalScore('red');
+    const blueTotal = getPlayerTotalScore('blue');
+    if (scoreRedEl) scoreRedEl.innerText = `${redTotal} / ${TARGET_SCORE}`;
+    if (scoreBlueEl) scoreBlueEl.innerText = `${blueTotal} / ${TARGET_SCORE}`;
+
+    if (progRed) progRed.style.width = `${Math.min(100, (redTotal / TARGET_SCORE) * 100)}%`;
+    if (progBlue) progBlue.style.width = `${Math.min(100, (blueTotal / TARGET_SCORE) * 100)}%`;
+
+    const redCombos = getGemTrioCombosForPlayer('red');
+    const blueCombos = getGemTrioCombosForPlayer('blue');
 
     const redComboSig = redCombos.map(c => c.name).sort().join(',');
     const blueComboSig = blueCombos.map(c => c.name).sort().join(',');
 
-    if (redComboSig !== lastComboSignatures.red) {
-        comboFlashTriggers.red = true;
-        lastComboSignatures.red = redComboSig;
+    const shouldFlashRed = redComboSig !== "" && (redComboSig !== lastComboSignatures.red || comboFlashTriggers.red);
+    const shouldFlashBlue = blueComboSig !== "" && (blueComboSig !== lastComboSignatures.blue || comboFlashTriggers.blue);
+
+    if (shouldFlashRed) { comboFlashTriggers.red = false; }
+    if (shouldFlashBlue) { comboFlashTriggers.blue = false; }
+
+    lastComboSignatures.red = redComboSig;
+    lastComboSignatures.blue = blueComboSig;
+
+    const totalComboPts = redCombos.reduce((s, c) => s + c.pts, 0) + blueCombos.reduce((s, c) => s + c.pts, 0);
+    const comboTotalPtsEl = document.getElementById('combo-total-pts');
+    if (comboTotalPtsEl) comboTotalPtsEl.innerText = `+${totalComboPts} pts`;
+
+    const comboListStr = [];
+    if (redCombos.length > 0) comboListStr.push(`<b style="color:#f43f5e">Rojo:</b> ${redCombos.map(c => c.name).join(', ')}`);
+    if (blueCombos.length > 0) comboListStr.push(`<b style="color:#38bdf8">Azul:</b> ${blueCombos.map(c => c.name).join(', ')}`);
+    const comboListEl = document.getElementById('combo-list-text');
+    if (comboListEl) comboListEl.innerHTML = comboListStr.length > 0 ? comboListStr.join(" &nbsp;|&nbsp; ") : "Ninguno";
+
+    renderDynamicGrid(shouldFlashRed ? redCombos : [], shouldFlashBlue ? blueCombos : []);
+
+    const demoRunning = isDemoRegressionActive();
+    const isHumanTurnForRed = !demoRunning && ((gameMode === 'ai' && turn === 'red') || (gameMode === 'online' && myRole === 'red' && turn === 'red'));
+    const isHumanTurnForBlue = !demoRunning && ((gameMode === 'online' && myRole === 'blue' && turn === 'blue') || (gameMode === 'ai' && turn === 'blue'));
+    const isHumanTurnForAny = isHumanTurnForRed || (gameMode === 'online' && myRole === 'blue' && turn === 'blue');
+    const sideActionLocked = isTutorialSideActionLocked();
+
+    const btnDiscard = document.getElementById('btn-action-discard-opp');
+    const btnInspect = document.getElementById('btn-action-inspect');
+    const inspectCostLabel = document.getElementById('inspect-cost-label');
+    const btnMapamundi = document.getElementById('btn-action-mapamundi');
+    const btnDiagonal = document.getElementById('btn-action-diagonal');
+
+    const controlsViolet = hasPlayerControlledGem(turn, 'violeta');
+    const inspectCost = controlsViolet ? 0 : 1;
+
+    if (inspectCostLabel) inspectCostLabel.innerText = `(${inspectCost}⚡)`;
+    if (btnInspect) {
+        btnInspect.disabled = !isHumanTurnForAny || currentEnergy < inspectCost || sideActionLocked;
     }
-    if (blueComboSig !== lastComboSignatures.blue) {
-        comboFlashTriggers.blue = true;
-        lastComboSignatures.blue = blueComboSig;
+
+    const oppTurn = turn === 'red' ? 'blue' : 'red';
+    if (btnDiscard) {
+        btnDiscard.disabled = !isHumanTurnForAny || currentEnergy < 1 || !hands[oppTurn] || hands[oppTurn].length === 0 || sideActionLocked;
     }
 
-    const activeHumanPlayer = gameMode === 'ai' ? 'red' : (myRole || 'red');
+    const toroidalEnabled = isToroidalOptionEnabled();
+    const diagonalEnabled = isDiagonalOptionEnabled();
+    const specialLockedInTut = isTutorialSpecialModeLocked();
 
-    if (!showToroidalGrid) {
-        gridEl.className = `dynamic-grid mode-3x3${showDiagonalNums ? ' diagonal-active' : ''}`;
+    if (btnMapamundi) {
+        btnMapamundi.classList.toggle('mapamundi-btn-active', toroidalEnabled && isMapamundiActive);
+        btnMapamundi.classList.toggle('special-mode-locked', !toroidalEnabled || specialLockedInTut);
+        btnMapamundi.disabled = !toroidalEnabled || specialLockedInTut || !isHumanTurnForAny || isMapamundiActive || currentEnergy < 1;
+        btnMapamundi.innerHTML = `🌍 Borde opuesto (1⚡) <span class="special-mode-tag ${!toroidalEnabled ? '' : (isMapamundiActive ? 'active' : '')}">${!toroidalEnabled ? 'Off en ⚙️' : (isMapamundiActive ? 'On en turno' : 'Off')}</span>`;
+    }
 
-        for (let idx = 0; idx < 9; idx++) {
-            const cell = board[idx];
-            const gemData = gems[idx] || GEM_TYPES[idx % GEM_TYPES.length];
-            const isSelectedAttacker = selectedBoardIndex === idx;
-            const isNewlyDeployed = newlyDeployedCellIndex === idx;
-            const isCondMatch = isBoardCellMatchingSelectedCardCondition(cell, selectedCard, activeHumanPlayer);
+    if (btnDiagonal) {
+        btnDiagonal.classList.toggle('mapamundi-btn-active', diagonalEnabled && isDiagonalActive);
+        btnDiagonal.classList.toggle('special-mode-locked', !diagonalEnabled || specialLockedInTut);
+        btnDiagonal.disabled = !diagonalEnabled || specialLockedInTut || !isHumanTurnForAny || isDiagonalActive || currentEnergy < 1;
+        btnDiagonal.innerHTML = `❖ Atq. Diagonal (1⚡) <span class="special-mode-tag ${!diagonalEnabled ? '' : (isDiagonalActive ? 'active' : '')}">${!diagonalEnabled ? 'Off en ⚙️' : (isDiagonalActive ? 'On en turno' : 'Off')}</span>`;
+    }
 
-            let isComboCard = false;
-            if (cell) {
-                if (cell.owner === 'red' && redComboIndices.includes(idx) && comboFlashTriggers.red) isComboCard = true;
-                if (cell.owner === 'blue' && blueComboIndices.includes(idx) && comboFlashTriggers.blue) isComboCard = true;
-            }
-
-            const div = document.createElement('div');
-            div.className = `cell-dynamic core-cell ${cell ? (cell.owner === 'red' ? 'card-red' : 'card-blue') : ''} ${isInspectMode && !revealedBoardGems[idx] ? 'inspectable' : ''} ${isSelectedAttacker ? 'selected-attacker' : ''} ${isNewlyDeployed ? 'anim-card-deploy' : ''} ${isComboCard ? 'card-combo-flash' : ''} ${isCondMatch ? 'condition-match-glow' : ''}`;
-            applyConditionGlowStyle(div, isCondMatch);
-            div.onclick = () => handleBoardClick(idx);
-
-            if (cell && cell.gemRevealed) {
-                const eff = getEffectiveCardValues(idx);
-
-                let litTop = false, litBottom = false, litLeft = false, litRight = false;
-                if (eff && eff.boosted) {
-                    if (eff.boosted.top) litTop = true;
-                    if (eff.boosted.bottom) litBottom = true;
-                    if (eff.boosted.left) litLeft = true;
-                    if (eff.boosted.right) litRight = true;
-                }
-
-                const gemDisplay = isClassic
-                    ? `<span style="font-size: 1.15rem;">${GEM_CLASSIC_ICONS[cell.gemRevealed.id] || '💎'}</span>`
-                    : (GEM_SVGS[cell.gemRevealed.id] || '');
-
-                let diagonalHTML = '';
-                if (showDiagonalNums && eff) {
-                    const diagTL = eff['top-left'].toFixed(1).replace('.0', '');
-                    const diagTR = eff['top-right'].toFixed(1).replace('.0', '');
-                    const diagBR = eff['bottom-right'].toFixed(1).replace('.0', '');
-                    const diagBL = eff['bottom-left'].toFixed(1).replace('.0', '');
-
-                    diagonalHTML = `
-                        <div style="position: absolute; top: 3px; left: 4px; font-size: 10px; font-weight: 900; z-index: 16; color: #ffffff; text-shadow: 0 1px 2px #000;">${diagTL}</div>
-                        <div style="position: absolute; top: 3px; right: 4px; font-size: 10px; font-weight: 900; z-index: 16; color: #ffffff; text-shadow: 0 1px 2px #000;">${diagTR}</div>
-                        <div style="position: absolute; bottom: 3px; right: 4px; font-size: 10px; font-weight: 900; z-index: 16; color: #ffffff; text-shadow: 0 1px 2px #000;">${diagBR}</div>
-                        <div style="position: absolute; bottom: 3px; left: 4px; font-size: 10px; font-weight: 900; z-index: 16; color: #ffffff; text-shadow: 0 1px 2px #000;">${diagBL}</div>
-                    `;
-                }
-
-                const tempShieldBadge = getDiamondTempShieldBadgeHTML(cell);
-                const hasCardTCG = cell.powerEffect && cell.powerEffect !== 'none';
-                const cardTCGButtonHTML = hasCardTCG
-                    ? `<div class="card-tcg-info-btn" title="Ver Poder TCG de la Carta">🎴</div>`
-                    : '';
-                const boardTCGPillHTML = hasCardTCG
-                    ? `<div class="board-tcg-pill" title="Tocar para ver el poder de la carta">${getCardTCGShortPillHTML(cell)}</div>`
-                    : '';
-
-                div.innerHTML = `
-                    ${tempShieldBadge}
-                    ${diagonalHTML}
-                    <span class="card-line-star star-top-1 ${litTop ? 'lit' : ''}">⭐</span>
-                    <span class="card-line-star star-top-2 ${litTop ? 'lit' : ''}">⭐</span>
-                    <span class="card-line-star star-bottom-1 ${litBottom ? 'lit' : ''}">⭐</span>
-                    <span class="card-line-star star-bottom-2 ${litBottom ? 'lit' : ''}">⭐</span>
-                    <span class="card-line-star star-left-1 ${litLeft ? 'lit' : ''}">⭐</span>
-                    <span class="card-line-star star-left-2 ${litLeft ? 'lit' : ''}">⭐</span>
-                    <span class="card-line-star star-right-1 ${litRight ? 'lit' : ''}">⭐</span>
-                    <span class="card-line-star star-right-2 ${litRight ? 'lit' : ''}">⭐</span>
-
-                    <div class="val-wrapper val-top">
-                        <div class="card-val ${eff && eff.boosted.top ? 'boosted' : ''}">${eff ? eff.top : cell.top}</div>
-                    </div>
-                    <div class="val-wrapper val-bottom">
-                        <div class="card-val ${eff && eff.boosted.bottom ? 'boosted' : ''}">${eff ? eff.bottom : cell.bottom}</div>
-                    </div>
-                    <div class="val-wrapper val-left">
-                        <div class="card-val ${eff && eff.boosted.left ? 'boosted' : ''}">${eff ? eff.left : cell.left}</div>
-                    </div>
-                    <div class="val-wrapper val-right">
-                        <div class="card-val ${eff && eff.boosted.right ? 'boosted' : ''}">${eff ? eff.right : cell.right}</div>
-                    </div>
-
-                    <div class="cell-content">
-                        <div class="gem-pod">
-                            ${gemDisplay}
-                            ${cardTCGButtonHTML}
-                            <div class="gem-info-btn" onclick="event.stopPropagation(); showGemDetails(${JSON.stringify(cell.gemRevealed).replace(/"/g, '&quot;')}, true, '${cell.owner}')" title="Ver Gema">ℹ️</div>
-                        </div>
-                        <span style="font-size:0.68rem; color:#cbd5e1; font-weight:bold; line-height:1.05; max-width:90%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${cell.isProtected ? '🛡️ ' : ''}${cell.gemRevealed.name}</span>
-                        ${boardTCGPillHTML || `<span style="font-size:0.52rem; color:#38bdf8; text-align:center; line-height:1.1; margin-top:2px; max-width:95%; overflow:hidden; text-overflow:ellipsis; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical;">${cell.gemRevealed.desc}</span>`}
-                    </div>
-                `;
-
-                if (hasCardTCG) {
-                    const tcgBtn = div.querySelector('.card-tcg-info-btn');
-                    if (tcgBtn) {
-                        tcgBtn.onclick = (e) => {
-                            e.stopPropagation();
-                            showCardTCGDetails(cell, 'board', cell.owner, idx);
-                        };
-                    }
-                    const tcgPill = div.querySelector('.board-tcg-pill');
-                    if (tcgPill) {
-                        tcgPill.onclick = (e) => {
-                            e.stopPropagation();
-                            showCardTCGDetails(cell, 'board', cell.owner, idx);
-                        };
-                    }
-                }
-            } else if (revealedBoardGems[idx] && gemData) {
-                const gemDisplay = isClassic
-                    ? `<span style="font-size: 1.2rem;">${GEM_CLASSIC_ICONS[gemData.id] || '💎'}</span>`
-                    : (GEM_SVGS[gemData.id] || '');
-                div.innerHTML = `
-                    <div class="cell-content">
-                        <div class="gem-pod">
-                            ${gemDisplay}
-                            <div class="gem-info-btn" onclick="event.stopPropagation(); showGemDetails(${JSON.stringify(gemData).replace(/"/g, '&quot;')}, false, null)" title="Ver Gema">ℹ️</div>
-                        </div>
-                        <span style="font-size:0.72rem; color:#cbd5e1; font-weight:bold; line-height:1.1; max-width:90%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${gemData.protected ? '🛡️ ' : ''}${gemData.name}</span>
-                        <span style="font-size:0.55rem; color:#38bdf8; text-align:center; line-height:1.1; margin-top:2px; max-width:95%; overflow:hidden; text-overflow:ellipsis; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical;">${gemData.desc}</span>
-                    </div>
-                `;
-            } else {
-                div.innerHTML = `<div class="cell-content"><span style="font-size:1.1rem; opacity:0.35; color:#94a3b8;">💎</span></div>`;
-            }
-            gridEl.appendChild(div);
-        }
-    } else {
-        gridEl.className = `dynamic-grid mode-5x5${showDiagonalNums ? ' diagonal-active' : ''}`;
-
-        const rowMap = { 0: 2, 1: 0, 2: 1, 3: 2, 4: 0 };
-        const colMap = { 0: 2, 1: 0, 2: 1, 3: 2, 4: 0 };
-
-        for (let r = 0; r < 5; r++) {
-            for (let c = 0; c < 5; c++) {
-                const isCore = (r >= 1 && r <= 3 && c >= 1 && c <= 3);
-                const r_core = rowMap[r];
-                const c_core = colMap[c];
-                const originalCoreIdx = r_core * 3 + c_core;
-
-                const div = document.createElement('div');
-                const cell = board[originalCoreIdx];
-                const gemData = gems[originalCoreIdx] || GEM_TYPES[originalCoreIdx % GEM_TYPES.length];
-
-                if (isCore) {
-                    const coreIdx = originalCoreIdx;
-                    const coreCell = board[coreIdx];
-                    const coreGemData = gems[coreIdx] || GEM_TYPES[coreIdx % GEM_TYPES.length];
-                    const isCoreSel = selectedBoardIndex === coreIdx;
-                    const isCoreNew = newlyDeployedCellIndex === coreIdx;
-                    const isCoreCondMatch = isBoardCellMatchingSelectedCardCondition(coreCell, selectedCard, activeHumanPlayer);
-
-                    let isCoreCombo = false;
-                    if (coreCell) {
-                        if (coreCell.owner === 'red' && redComboIndices.includes(coreIdx) && comboFlashTriggers.red) isCoreCombo = true;
-                        if (coreCell.owner === 'blue' && blueComboIndices.includes(coreIdx) && comboFlashTriggers.blue) isCoreCombo = true;
-                    }
-
-                    div.className = `cell-dynamic core-cell ${coreCell ? (coreCell.owner === 'red' ? 'card-red' : 'card-blue') : ''} ${isInspectMode && !revealedBoardGems[coreIdx] ? 'inspectable' : ''} ${isCoreSel ? 'selected-attacker' : ''} ${isCoreNew ? 'anim-card-deploy' : ''} ${isCoreCombo ? 'card-combo-flash' : ''} ${isCoreCondMatch ? 'condition-match-glow' : ''}`;
-                    applyConditionGlowStyle(div, isCoreCondMatch);
-                    div.onclick = () => handleBoardClick(coreIdx);
-
-                    if (coreCell && coreCell.gemRevealed) {
-                        const eff = getEffectiveCardValues(coreIdx);
-
-                        const gemDisplay = isClassic
-                            ? `<span style="font-size: 0.65rem;">${GEM_CLASSIC_ICONS[coreCell.gemRevealed.id] || '💎'}</span>`
-                            : (GEM_SVGS[coreCell.gemRevealed.id] || '');
-
-                        let diagonalHTML = '';
-                        if (showDiagonalNums && eff) {
-                            const diagTL = eff['top-left'].toFixed(1).replace('.0', '');
-                            const diagTR = eff['top-right'].toFixed(1).replace('.0', '');
-                            const diagBR = eff['bottom-right'].toFixed(1).replace('.0', '');
-                            const diagBL = eff['bottom-left'].toFixed(1).replace('.0', '');
-
-                            diagonalHTML = `
-                                <div style="position: absolute; top: 1px; left: 2px; font-size: 8px; font-weight: 900; z-index: 16; color: #ffffff; text-shadow: 0 1px 2px #000;">${diagTL}</div>
-                                <div style="position: absolute; top: 1px; right: 2px; font-size: 8px; font-weight: 900; z-index: 16; color: #ffffff; text-shadow: 0 1px 2px #000;">${diagTR}</div>
-                                <div style="position: absolute; bottom: 1px; right: 2px; font-size: 8px; font-weight: 900; z-index: 16; color: #ffffff; text-shadow: 0 1px 2px #000;">${diagBR}</div>
-                                <div style="position: absolute; bottom: 1px; left: 2px; font-size: 8px; font-weight: 900; z-index: 16; color: #ffffff; text-shadow: 0 1px 2px #000;">${diagBL}</div>
-                            `;
-                        }
-
-                        const tempShieldBadge = getDiamondTempShieldBadgeHTML(coreCell);
-
-                        div.innerHTML = `
-                            ${tempShieldBadge}
-                            ${diagonalHTML}
-                            <div class="val-wrapper val-top"><div class="card-val ${eff && eff.boosted.top ? 'boosted' : ''}">${eff ? eff.top : coreCell.top}</div></div>
-                            <div class="val-wrapper val-bottom"><div class="card-val ${eff && eff.boosted.bottom ? 'boosted' : ''}">${eff ? eff.bottom : coreCell.bottom}</div></div>
-                            <div class="val-wrapper val-left"><div class="card-val ${eff && eff.boosted.left ? 'boosted' : ''}">${eff ? eff.left : coreCell.left}</div></div>
-                            <div class="val-wrapper val-right"><div class="card-val ${eff && eff.boosted.right ? 'boosted' : ''}">${eff ? eff.right : coreCell.right}</div></div>
-
-                            <div class="cell-content">
-                                <div class="gem-pod">${gemDisplay}</div>
-                                <span style="font-size:0.48rem; color:#cbd5e1; font-weight:bold; line-height:1; max-width:90%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${coreCell.isProtected ? '🛡️ ' : ''}${coreCell.gemRevealed.name}</span>
-                            </div>
-                        `;
-                    } else if (revealedBoardGems[coreIdx] && coreGemData) {
-                        const gemDisplay = isClassic
-                            ? `<span style="font-size: 0.65rem;">${GEM_CLASSIC_ICONS[coreGemData.id] || '💎'}</span>`
-                            : (GEM_SVGS[coreGemData.id] || '');
-                        div.innerHTML = `
-                            <div class="cell-content">
-                                <div class="gem-pod">${gemDisplay}</div>
-                                <span style="font-size:0.48rem; color:#cbd5e1; font-weight:bold; line-height:1; max-width:90%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${coreGemData.protected ? '🛡️ ' : ''}${coreGemData.name}</span>
-                            </div>
-                        `;
-                    } else {
-                        div.innerHTML = `<div class="cell-content"><span style="font-size:0.6rem; opacity:0.35; color:#94a3b8;">💎</span></div>`;
-                    }
-                } else {
-                    const mirrorOwnerClass = cell ? (cell.owner === 'red' ? 'card-red' : 'card-blue') : '';
-                    const isMirrorCondMatch = isBoardCellMatchingSelectedCardCondition(cell, selectedCard, activeHumanPlayer);
-                    let isMirrorCombo = false;
-                    if (cell) {
-                        if (cell.owner === 'red' && redComboIndices.includes(originalCoreIdx) && comboFlashTriggers.red) isMirrorCombo = true;
-                        if (cell.owner === 'blue' && blueComboIndices.includes(originalCoreIdx) && comboFlashTriggers.blue) isMirrorCombo = true;
-                    }
-
-                    div.className = `cell-dynamic mirror-edge-cell ${mirrorOwnerClass} ${isMirrorCombo ? 'card-combo-flash' : ''} ${isMirrorCondMatch ? 'condition-match-glow' : ''}`;
-                    applyConditionGlowStyle(div, isMirrorCondMatch);
-                    const mirrorTag = `<div class="mirror-tag">ESPEJO</div>`;
-
-                    if (cell && cell.gemRevealed) {
-                        const effMirror = getEffectiveCardValues(originalCoreIdx);
-                        const gemDisplay = isClassic
-                            ? `<span style="font-size: 0.65rem;">${GEM_CLASSIC_ICONS[cell.gemRevealed.id] || '💎'}</span>`
-                            : (GEM_SVGS[cell.gemRevealed.id] || '');
-
-                        let diagonalMirrorHTML = '';
-                        if (showDiagonalNums && effMirror) {
-                            const diagTL = effMirror['top-left'].toFixed(1).replace('.0', '');
-                            const diagTR = effMirror['top-right'].toFixed(1).replace('.0', '');
-                            const diagBR = effMirror['bottom-right'].toFixed(1).replace('.0', '');
-                            const diagBL = effMirror['bottom-left'].toFixed(1).replace('.0', '');
-
-                            diagonalMirrorHTML = `
-                                <div style="position: absolute; top: 1px; left: 2px; font-size: 8px; font-weight: 900; z-index: 16; color: #ffffff; text-shadow: 0 1px 2px #000;">${diagTL}</div>
-                                <div style="position: absolute; top: 1px; right: 2px; font-size: 8px; font-weight: 900; z-index: 16; color: #ffffff; text-shadow: 0 1px 2px #000;">${diagTR}</div>
-                                <div style="position: absolute; bottom: 1px; right: 2px; font-size: 8px; font-weight: 900; z-index: 16; color: #ffffff; text-shadow: 0 1px 2px #000;">${diagBR}</div>
-                                <div style="position: absolute; bottom: 1px; left: 2px; font-size: 8px; font-weight: 900; z-index: 16; color: #ffffff; text-shadow: 0 1px 2px #000;">${diagBL}</div>
-                            `;
-                        }
-
-                        const tempShieldBadge = getDiamondTempShieldBadgeHTML(cell);
-
-                        div.innerHTML = `
-                            ${tempShieldBadge}
-                            ${mirrorTag}
-                            ${diagonalMirrorHTML}
-                            <div class="val-wrapper val-top"><div class="card-val ${effMirror && effMirror.boosted.top ? 'boosted' : ''}">${effMirror ? effMirror.top : cell.top}</div></div>
-                            <div class="val-wrapper val-bottom"><div class="card-val ${effMirror && effMirror.boosted.bottom ? 'boosted' : ''}">${effMirror ? effMirror.bottom : cell.bottom}</div></div>
-                            <div class="val-wrapper val-left"><div class="card-val ${effMirror && effMirror.boosted.left ? 'boosted' : ''}">${effMirror ? effMirror.left : cell.left}</div></div>
-                            <div class="val-wrapper val-right"><div class="card-val ${effMirror && effMirror.boosted.right ? 'boosted' : ''}">${effMirror ? effMirror.right : cell.right}</div></div>
-                            <div class="cell-content">
-                                <div class="gem-pod">${gemDisplay}</div>
-                                <span style="font-size:0.48rem; color:#cbd5e1; font-weight:bold; line-height:1; max-width:90%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${cell.isProtected ? '🛡️ ' : ''}${cell.gemRevealed.name}</span>
-                            </div>
-                        `;
-                    } else {
-                        div.innerHTML = `${mirrorTag}<span style="font-size:0.5rem; opacity:0.3; color:#94a3b8;">✨</span>`;
-                    }
-                }
-
-                gridEl.appendChild(div);
-            }
+    const indInspect = document.getElementById('indicator-inspect');
+    if (indInspect) {
+        if (controlsViolet && isHumanTurnForAny) {
+            indInspect.classList.remove('hidden');
+            indInspect.innerText = "🟣 0⚡";
+            indInspect.style.background = "#8b5cf6";
+            indInspect.style.color = "#ffffff";
+        } else {
+            indInspect.classList.add('hidden');
         }
     }
-    newlyDeployedCellIndex = null;
-    comboFlashTriggers.red = false;
-    comboFlashTriggers.blue = false;
+
+    const controlledGemIds = board.filter(c => c !== null && c.owner === turn && c.gemRevealed).map(c => c.gemRevealed.id);
+    const hasRubyCardEffect = board.some(c => c !== null && c.owner === turn && c.hasTCGRubyEffect);
+    const hasOnixCardEffect = board.some(c => c !== null && c.owner === turn && c.hasTCGOnixEffect);
+
+    const indAttack = document.getElementById('indicator-attack');
+    if (indAttack) {
+        if ((controlledGemIds.includes('rojo') || hasRubyCardEffect) && !usedRedEnergyBonusThisTurn) {
+            indAttack.classList.remove('hidden'); indAttack.innerText = "⚡+1";
+        } else { indAttack.classList.add('hidden'); }
+    }
+
+    const indDiscard = document.getElementById('indicator-discard');
+    if (indDiscard) {
+        if ((controlledGemIds.includes('negro') || hasOnixCardEffect) && !usedBlackEnergyBonusThisTurn) {
+            indDiscard.classList.remove('hidden'); indDiscard.innerText = "⚡+1";
+        } else { indDiscard.classList.add('hidden'); }
+    }
+
+    const btnPass = document.getElementById('btn-pass-turn');
+    if (btnPass) {
+        btnPass.disabled = !isHumanTurnForAny;
+        btnPass.style.opacity = isHumanTurnForAny ? '1' : '0.4';
+    }
+
+    renderPlayerPiles('red', isHumanTurnForRed);
+    renderPlayerPiles('blue', isHumanTurnForBlue);
+
+    renderHand('red');
+    renderHand('blue');
+
+    const logHistoryEl = document.getElementById('log-history');
+    if (logHistoryEl) {
+        logHistoryEl.innerHTML = actionLogHistory.slice(1).map(item => `<div class="log-history-item">${item}</div>`).join('');
+    }
+
+    renderCoachmarks();
 }
 
-function render() {
-    try {
-        if (turn !== lastTurnNotified) {
-            lastTurnNotified = turn;
-            showTurnBanner(turn);
+function renderDynamicGrid(redCombos, blueCombos) {
+    const wrapper = document.getElementById('board-wrapper');
+    const grid = document.getElementById('dynamic-grid');
+    if (!grid) return;
+
+    const toroidalActive = isToroidalOptionEnabled() && isMapamundiActive;
+    const diagonalActive = isDiagonalOptionEnabled() && isDiagonalActive;
+
+    grid.className = 'dynamic-grid';
+    if (toroidalActive) {
+        grid.classList.add('mode-5x5');
+        if (wrapper) wrapper.classList.add('mapamundi-active');
+    } else {
+        grid.classList.add('mode-3x3');
+        if (wrapper) wrapper.classList.remove('mapamundi-active');
+    }
+    if (wrapper) wrapper.classList.toggle('diagonal-active', diagonalActive);
+    grid.classList.toggle('diagonal-active', diagonalActive);
+
+    const activePlayerForCond = (gameMode === 'online' && myRole) ? myRole : turn;
+    const activeSelectedHandCard = (selectedCard && selectedHandIndex !== null && hands[activePlayerForCond])
+        ? hands[activePlayerForCond][selectedHandIndex]
+        : null;
+
+    grid.innerHTML = '';
+    const isClassic = document.body.classList.contains('skin-classic');
+    const atkPanel = document.getElementById('attack-panel');
+
+    const litStarsByCell = {};
+    const flashCellIndices = new Set();
+    [...redCombos, ...blueCombos].forEach(c => {
+        c.cells.forEach(cellIdx => {
+            flashCellIndices.add(cellIdx);
+            if (!litStarsByCell[cellIdx]) litStarsByCell[cellIdx] = new Set();
+            litStarsByCell[cellIdx].add("star-top-1");
+            litStarsByCell[cellIdx].add("star-top-2");
+        });
+    });
+
+    const totalCells = toroidalActive ? 25 : 9;
+
+    for (let vIdx = 0; vIdx < totalCells; vIdx++) {
+        const div = document.createElement('div');
+        div.className = 'cell-dynamic';
+
+        let coreIdx = vIdx;
+        let isMirror = false;
+
+        if (toroidalActive) {
+            const r5 = Math.floor(vIdx / 5);
+            const c5 = vIdx % 5;
+            const r3 = (r5 === 0) ? 2 : ((r5 === 4) ? 0 : r5 - 1);
+            const c3 = (c5 === 0) ? 2 : ((c5 === 4) ? 0 : c5 - 1);
+            coreIdx = r3 * 3 + c3;
+            isMirror = (r5 === 0 || r5 === 4 || c5 === 0 || c5 === 4);
         }
 
-        const toroidalAllowed = isToroidalOptionEnabled();
-        const diagonalAllowed = isDiagonalOptionEnabled();
-        if (!toroidalAllowed) isMapamundiActive = false;
-        if (!diagonalAllowed) isDiagonalActive = false;
+        const cell = (board[coreIdx] && board[coreIdx] !== false && typeof board[coreIdx] === 'object') ? board[coreIdx] : null;
+        const gemObj = gems[coreIdx];
 
-        const boardWrapper = document.getElementById('board-wrapper');
-        if (boardWrapper) boardWrapper.classList.toggle('mapamundi-active', toroidalAllowed && isMapamundiActive);
+        try {
+        if (isMirror) {
+            div.classList.add('mirror-edge-cell');
+            if (cell) {
+                div.classList.add(`card-${cell.owner}`);
+                const eff = getEffectiveCardValues(coreIdx);
+                const tempShieldBadge = getDiamondTempShieldBadgeHTML(cell);
+                const tcgShort = getCardTCGShortPillHTML(cell);
 
-        renderDynamicGrid();
+                const valTopClass = `card-val ${eff.boosted && eff.boosted.top ? 'boosted' : ''}`;
+                const valBottomClass = `card-val ${eff.boosted && eff.boosted.bottom ? 'boosted' : ''}`;
+                const valLeftClass = `card-val ${eff.boosted && eff.boosted.left ? 'boosted' : ''}`;
+                const valRightClass = `card-val ${eff.boosted && eff.boosted.right ? 'boosted' : ''}`;
 
-        const tcgBadge = document.getElementById('tcg-mode-badge');
-        if (tcgBadge) {
-            const isTcgActive = isTCGModeEnabled();
-            const submodeLabel = getTCGSubmode() === 'preset' ? 'Preasignado' : 'Custom';
-            tcgBadge.innerText = isTcgActive ? `🎴 TCG (${submodeLabel})` : '⚡ Mazo Normal';
-            tcgBadge.style.color = isTcgActive ? '#fbbf24' : '#38bdf8';
-            tcgBadge.style.borderColor = isTcgActive ? 'rgba(251, 191, 36, 0.4)' : 'rgba(56, 189, 248, 0.4)';
-            tcgBadge.style.background = isTcgActive ? 'rgba(251, 191, 36, 0.1)' : 'rgba(56, 189, 248, 0.1)';
-        }
+                const diagHtml = diagonalActive ? `
+                    <div class="val-wrapper val-top-left" style="top:3px; left:3px; font-size:0.42rem; color:#fde047;">${eff['top-left'].toFixed(1)}</div>
+                    <div class="val-wrapper val-top-right" style="top:3px; right:3px; font-size:0.42rem; color:#fde047;">${eff['top-right'].toFixed(1)}</div>
+                    <div class="val-wrapper val-bottom-left" style="bottom:3px; left:3px; font-size:0.42rem; color:#fde047;">${eff['bottom-left'].toFixed(1)}</div>
+                    <div class="val-wrapper val-bottom-right" style="bottom:3px; right:3px; font-size:0.42rem; color:#fde047;">${eff['bottom-right'].toFixed(1)}</div>
+                ` : '';
 
-        const redCombos = getActiveCombosDetails('red');
-        const blueCombos = getActiveCombosDetails('blue');
-
-        const currentActiveCombos = turn === 'red' ? redCombos : blueCombos;
-        const totalComboPts = currentActiveCombos.reduce((sum, c) => sum + c.pts, 0);
-
-        const comboListTextEl = document.getElementById('combo-list-text');
-        const comboTotalPtsEl = document.getElementById('combo-total-pts');
-
-        if (comboTotalPtsEl) comboTotalPtsEl.innerText = `+${totalComboPts} pts`;
-        if (comboListTextEl) {
-            if (currentActiveCombos.length > 0) {
-                comboListTextEl.innerText = currentActiveCombos.map(c => `${c.name} (+${c.pts})`).join(' • ');
+                div.innerHTML = `
+                    <div class="val-wrapper val-top"><span class="${valTopClass}">${eff.top}</span></div>
+                    <div class="val-wrapper val-bottom"><span class="${valBottomClass}">${eff.bottom}</span></div>
+                    <div class="val-wrapper val-left"><span class="${valLeftClass}">${eff.left}</span></div>
+                    <div class="val-wrapper val-right"><span class="${valRightClass}">${eff.right}</span></div>
+                    ${diagHtml}
+                    <div class="cell-content">
+                        <span class="mirror-tag" style="font-size:0.44rem; font-weight:800; color:#e2e8f0; background:rgba(15,23,42,0.75); padding:0 3px; border-radius:3px;">ESPEJO</span>
+                        ${tcgShort ? `<span class="board-tcg-pill" style="font-size:0.42rem; padding:0 3px; margin-top:1px;">${tcgShort}</span>` : ''}
+                    </div>
+                    ${tempShieldBadge}
+                `;
             } else {
-                comboListTextEl.innerText = "Ninguno";
-            }
-        }
-
-        const redTotal = getPlayerTotalScore('red');
-        const blueTotal = getPlayerTotalScore('blue');
-
-        const scoreRed = document.getElementById('score-red');
-        const scoreBlue = document.getElementById('score-blue');
-        if (scoreRed) scoreRed.innerText = `${redTotal} / ${TARGET_SCORE}`;
-        if (scoreBlue) scoreBlue.innerText = `${blueTotal} / ${TARGET_SCORE}`;
-
-        const redPercent = Math.min(100, (redTotal / TARGET_SCORE) * 100);
-        const bluePercent = Math.min(100, (blueTotal / TARGET_SCORE) * 100);
-        const progRed = document.getElementById('progress-red');
-        const progBlue = document.getElementById('progress-blue');
-        if (progRed) progRed.style.width = `${redPercent}%`;
-        if (progBlue) progBlue.style.width = `${bluePercent}%`;
-
-        const redDiscardLen = discards.red ? discards.red.length : 0;
-        const blueDiscardLen = discards.blue ? discards.blue.length : 0;
-        const redDeckLen = decks.red ? decks.red.length : 0;
-        const blueDeckLen = decks.blue ? decks.blue.length : 0;
-
-        const discRed = document.getElementById('discard-count-red');
-        const discBlue = document.getElementById('discard-count-blue');
-        const deckRed = document.getElementById('deck-count-red');
-        const deckBlue = document.getElementById('deck-count-blue');
-        if (discRed) discRed.innerText = redDiscardLen;
-        if (discBlue) discBlue.innerText = blueDiscardLen;
-        if (deckRed) deckRed.innerText = redDeckLen;
-        if (deckBlue) deckBlue.innerText = blueDeckLen;
-
-        const pileDiscRed = document.getElementById('pile-discard-red');
-        const pileDiscBlue = document.getElementById('pile-discard-blue');
-        const pileDeckRed = document.getElementById('pile-deck-red');
-        const pileDeckBlue = document.getElementById('pile-deck-blue');
-        if (pileDiscRed) pileDiscRed.classList.toggle('empty-pile', redDiscardLen === 0);
-        if (pileDiscBlue) pileDiscBlue.classList.toggle('empty-pile', blueDiscardLen === 0);
-        if (pileDeckRed) pileDeckRed.classList.toggle('empty-pile', redDeckLen === 0);
-        if (pileDeckBlue) pileDeckBlue.classList.toggle('empty-pile', blueDeckLen === 0);
-
-        const turnInd = document.getElementById('turn-indicator');
-        if (turnInd) {
-            turnInd.innerText = `Turno: ${turn === 'red' ? 'Rojo' : 'Azul'}`;
-            turnInd.style.color = turn === 'red' ? '#f43f5e' : '#38bdf8';
-        }
-        const energyBadge = document.getElementById('energy-badge');
-        if (energyBadge) energyBadge.innerText = `⚡ ${currentEnergy} / ${maxEnergy} ENERGÍA`;
-
-        const historyEl = document.getElementById('log-history');
-        if (historyEl) {
-            historyEl.innerHTML = actionLogHistory.map(item => `<div class="log-history-item">• ${item}</div>`).join('');
-        }
-
-        const isBoardFull = board.every(c => c !== null);
-        const anyAttackPossible = checkIfAnyAttackPossible();
-        const isBoardDeadlocked = isBoardFull && !anyAttackPossible;
-
-        const btnPass = document.getElementById('btn-pass-turn');
-        const btnClaimWin = document.getElementById('btn-claim-victory');
-        const logMsg = document.getElementById('log-message');
-        if (isBoardDeadlocked) {
-            if (btnPass) btnPass.classList.add('hidden');
-            if (btnClaimWin) btnClaimWin.classList.remove('hidden');
-            if (logMsg) logMsg.innerText = "⚠️ ¡Bloqueo Táctico! Podés Reclamar la Victoria.";
-        } else {
-            if (btnPass) btnPass.classList.remove('hidden');
-            if (btnClaimWin) btnClaimWin.classList.add('hidden');
-        }
-
-        const myPlayerRole = myRole || 'red';
-        const labelRed = document.getElementById('label-hand-red');
-        const labelBlue = document.getElementById('label-hand-blue');
-        if (myPlayerRole === 'blue') {
-            if (labelRed) labelRed.innerText = 'Mano Jugador Rojo';
-            if (labelBlue) labelBlue.innerText = 'Mano Jugador Azul (Vos)';
-        } else {
-            if (labelRed) labelRed.innerText = 'Mano Jugador Rojo (Vos)';
-            if (labelBlue) labelBlue.innerText = gameMode === 'ai'
-                ? (isAITCGModeEnabled() ? 'Mano IA (Azul • 🎴 TCG)' : 'Mano IA (Azul • Sin Poderes)')
-                : 'Mano Jugador Azul';
-        }
-
-        const controlledGemIds = board.filter(c => c !== null && c.owner === turn && c.gemRevealed).map(c => c.gemRevealed.id);
-        const hasZafiroCardEffect = board.some(c => c !== null && c.owner === turn && c.hasTCGZafiroEffect);
-        const hasTopacioCardEffect = board.some(c => c !== null && c.owner === turn && c.hasTCGTopacioEffect);
-        const hasOnixCardEffect = board.some(c => c !== null && c.owner === turn && c.hasTCGOnixEffect);
-        const hasRubíCardEffect = board.some(c => c !== null && c.owner === turn && c.hasTCGRubyEffect);
-
-        const hasBlueBonus = (controlledGemIds.includes('azul') || hasZafiroCardEffect) && !usedBlueEnergyBonusThisTurn;
-        const hasYellowBonus = (controlledGemIds.includes('amarillo') || hasTopacioCardEffect) && !usedYellowEnergyBonusThisTurn;
-        const hasBlackBonus = (controlledGemIds.includes('negro') || hasOnixCardEffect) && !usedBlackEnergyBonusThisTurn;
-        const hasRedBonus = (controlledGemIds.includes('rojo') || hasRubíCardEffect) && !usedRedEnergyBonusThisTurn;
-        const controlsViolet = controlledGemIds.includes('violeta');
-
-        const indDraw = document.getElementById('indicator-draw');
-        const indRec = document.getElementById('indicator-recover');
-        const indDisc = document.getElementById('indicator-discard');
-        const indAtk = document.getElementById('indicator-attack');
-        const indInsp = document.getElementById('indicator-inspect');
-        if (indDraw) indDraw.classList.toggle('hidden', !hasBlueBonus);
-        if (indRec) indRec.classList.toggle('hidden', !hasYellowBonus);
-        if (indDisc) indDisc.classList.toggle('hidden', !hasBlackBonus);
-        if (indAtk) indAtk.classList.toggle('hidden', !hasRedBonus);
-        if (indInsp) indInsp.classList.toggle('hidden', !controlsViolet);
-
-        const inspectCost = controlsViolet ? 0 : 1;
-        const inspectLabel = document.getElementById('inspect-cost-label');
-        if (inspectLabel) inspectLabel.innerText = `(${inspectCost}⚡)`;
-
-        const isMyTurnActive = gameMode === 'ai' ? turn === 'red' : turn === myRole;
-        const sideActionsLocked = isMyTurnActive && isTutorialSideActionLocked();
-        const specialModesLocked = isMyTurnActive && isTutorialSpecialModeLocked();
-
-        const btnMapamundi = document.getElementById('btn-action-mapamundi');
-        if (btnMapamundi) {
-            const isMapActiveNow = toroidalAllowed && isMapamundiActive;
-            btnMapamundi.classList.toggle('mapamundi-btn-active', isMapActiveNow);
-            btnMapamundi.classList.toggle('special-mode-locked', !toroidalAllowed || specialModesLocked);
-            btnMapamundi.disabled = !isMyTurnActive || specialModesLocked || !toroidalAllowed || isMapamundiActive || currentEnergy < 1;
-            if (!toroidalAllowed) {
-                btnMapamundi.innerHTML = `🌐 Atq. borde opuesto <span class="special-mode-tag">Off en ⚙️</span>`;
-                btnMapamundi.title = 'Deshabilitado en Configuración (⚙️)';
-            } else if (specialModesLocked) {
-                btnMapamundi.innerHTML = `🌐 Atq. borde opuesto <span class="special-mode-tag">Turno 3</span>`;
-                btnMapamundi.title = 'Disponible desde el Turno 3 del tutorial';
-            } else if (isMapActiveNow) {
-                btnMapamundi.innerHTML = `🌐 Atq. borde opuesto <span class="special-mode-tag active">ACTIVO</span>`;
-                btnMapamundi.title = 'Activo en este turno (borde opuesto y grilla 5x5 habilitados)';
-            } else {
-                btnMapamundi.innerHTML = `🌐 Atq. borde opuesto <span class="special-mode-tag">(1⚡)</span>`;
-                btnMapamundi.title = 'Activar ataque por borde opuesto por 1⚡ en este turno';
-            }
-        }
-
-        const btnDiagonal = document.getElementById('btn-action-diagonal');
-        if (btnDiagonal) {
-            const isDiagActiveNow = diagonalAllowed && isDiagonalActive;
-            btnDiagonal.classList.toggle('mapamundi-btn-active', isDiagActiveNow);
-            btnDiagonal.classList.toggle('special-mode-locked', !diagonalAllowed || specialModesLocked);
-            btnDiagonal.disabled = !isMyTurnActive || specialModesLocked || !diagonalAllowed || isDiagonalActive || currentEnergy < 1;
-            if (!diagonalAllowed) {
-                btnDiagonal.innerHTML = `❖ Atq. Diagonal <span class="special-mode-tag">Off en ⚙️</span>`;
-                btnDiagonal.title = 'Deshabilitado en Configuración (⚙️)';
-            } else if (specialModesLocked) {
-                btnDiagonal.innerHTML = `❖ Atq. Diagonal <span class="special-mode-tag">Turno 3</span>`;
-                btnDiagonal.title = 'Disponible desde el Turno 3 del tutorial';
-            } else if (isDiagActiveNow) {
-                btnDiagonal.innerHTML = `❖ Atq. Diagonal <span class="special-mode-tag active">ACTIVO</span>`;
-                btnDiagonal.title = 'Activo en este turno (diagonales habilitadas)';
-            } else {
-                btnDiagonal.innerHTML = `❖ Atq. Diagonal <span class="special-mode-tag">(1⚡)</span>`;
-                btnDiagonal.title = 'Activar ataque diagonal por 1⚡ en este turno';
-            }
-        }
-
-        ['tl', 'tr', 'bl', 'br'].forEach(corner => {
-            const btn = document.getElementById(`btn-atk-${corner}`);
-            if (btn) {
-                if (diagonalAllowed && isDiagonalActive) {
-                    btn.classList.remove('diagonal-hidden');
-                    btn.disabled = false;
+                const isGemRevealed = revealedBoardGems[coreIdx];
+                if (isGemRevealed && gemObj) {
+                    const iconHtml = isClassic ? `<span style="font-size: 0.65rem;">${GEM_CLASSIC_ICONS[gemObj.id] || '💎'}</span>` : (GEM_SVGS[gemObj.id] || '');
+                    div.innerHTML = `
+                        <div class="cell-content">
+                            <span style="font-size:0.42rem; font-weight:800; color:#cbd5e1; background:rgba(15,23,42,0.75); padding:0 3px; border-radius:3px; margin-bottom:1px;">ESPEJO</span>
+                            <div class="gem-pod" style="width:18px; height:18px; margin-bottom:1px;">${iconHtml}</div>
+                            <span style="font-size: 0.44rem; font-weight: bold; color: #fbbf24; line-height: 1;">${gemObj.name}</span>
+                        </div>
+                    `;
                 } else {
-                    btn.classList.add('diagonal-hidden');
-                    btn.disabled = true;
+                    div.innerHTML = `
+                        <div class="cell-content">
+                            <span style="font-size:0.44rem; font-weight:800; color:#cbd5e1; background:rgba(15,23,42,0.75); padding:0 3px; border-radius:3px;">ESPEJO</span>
+                        </div>
+                    `;
                 }
             }
-        });
+            grid.appendChild(div);
+            continue;
+        }
 
-        if (btnPass) btnPass.disabled = !isMyTurnActive;
-        const btnDraw = document.getElementById('btn-action-draw');
-        const btnRec = document.getElementById('btn-action-recover');
-        const btnDiscOpp = document.getElementById('btn-action-discard-opp');
-        const btnInsp = document.getElementById('btn-action-inspect');
-        const opp = turn === 'red' ? 'blue' : 'red';
-        if (btnDraw) btnDraw.disabled = !isMyTurnActive || sideActionsLocked || currentEnergy < 1 || !decks[turn] || decks[turn].length === 0;
-        if (btnRec) btnRec.disabled = !isMyTurnActive || sideActionsLocked || currentEnergy < 1 || !discards[turn] || discards[turn].length === 0;
-        if (btnDiscOpp) btnDiscOpp.disabled = !isMyTurnActive || sideActionsLocked || currentEnergy < 1 || !hands[opp] || hands[opp].length === 0;
-        if (btnInsp) btnInsp.disabled = !isMyTurnActive || sideActionsLocked || currentEnergy < inspectCost;
+        div.classList.add('core-cell');
+        div.onclick = () => handleBoardClick(coreIdx);
 
-        ['red', 'blue'].forEach(p => {
-            const handEl = document.getElementById(`hand-${p}`);
-            if (!handEl) return;
-            handEl.innerHTML = '';
-            if (hands[p]) {
-                hands[p].forEach((card, idx) => {
-                    const div = document.createElement('div');
-                    const isSel = turn === p && selectedHandIndex === idx;
-                    const isRivalHand = gameMode === 'online' ? (myRole && myRole !== p) : (p === 'blue');
+        if (flashCellIndices.has(coreIdx)) {
+            div.classList.add('card-combo-flash');
+        }
 
-                    if (isRivalHand) {
-                        div.className = 'card-item hidden-card';
-                        div.innerHTML = `<span style="font-size:0.6rem; opacity:0.3;">💎</span>`;
-                    } else {
-                        const isNewlyDrawn = newlyDrawnCardIndex[p] === idx;
-                        const playCost = getCardPlayEnergyCost(card, p);
-                        const baseCost = typeof card.energyCost === 'number' ? card.energyCost : 2;
-                        const hasDiscountNow = playCost < baseCost;
-                        const condReadyNow = isCardTCGConditionMetNow(card, p);
-                        const lacksEnergy = (isMyTurnActive && currentEnergy < playCost);
-                        const hasTCG = card.powerEffect && card.powerEffect !== 'none';
+        const isInspectable = isInspectMode && cell === null && !revealedBoardGems[coreIdx];
+        if (isInspectable) {
+            div.classList.add('inspectable');
+        }
 
-                        div.className = `card-item ${p} ${hasTCG ? 'has-tcg-power' : ''} ${isSel ? 'selected' : ''} ${isNewlyDrawn ? 'anim-card-draw' : ''} ${lacksEnergy ? 'disabled-energy' : ''}`;
+        if (selectedBoardIndex === coreIdx && atkPanel && !atkPanel.classList.contains('hidden')) {
+            div.classList.add('selected-attacker');
+        }
 
-                        div.onclick = () => {
-                            if (lacksEnergy && isMyTurnActive) return;
-                            selectHandCard(p, idx);
-                        };
-
-                        let tcgCenterHTML = '';
-                        let tcgInfoBtnHTML = '';
-                        if (hasTCG) {
-                            const effMeta = getTCGGemMeta(card.powerEffect);
-                            const condMeta = (card.powerCondition && card.powerCondition !== 'none') ? getTCGGemMeta(card.powerCondition) : null;
-                            const targetMeta = card.targetGemId ? getTCGGemMeta(card.targetGemId) : null;
-                            const effIcon = card.powerEffect === 'blanco' ? '🛡️' : effMeta.icon;
-                            const iconsStr = (card.powerEffect === 'jump_reveal_gem' || card.powerEffect === 'refund_energy_1' || card.powerEffect === 'discount_energy_1')
-                                ? (targetMeta ? `${effIcon}${targetMeta.icon}` : effIcon)
-                                : (condMeta ? `${condMeta.icon}${effIcon}` : effIcon);
-                            tcgCenterHTML = `
-                                <div class="hand-tcg-center">
-                                    <span class="hand-tcg-icons">${iconsStr}</span>
-                                </div>
-                            `;
-                            tcgInfoBtnHTML = `<div class="hand-card-info-btn" title="Ver poder de la carta">ℹ️</div>`;
-                        }
-
-                        const costBadgeStyle = hasDiscountNow
-                            ? 'background: rgba(34, 197, 94, 0.25); border: 1px solid #4ade80; color: #4ade80;'
-                            : (condReadyNow && hasTCG ? 'border: 1px solid rgba(251, 191, 36, 0.75); color: #fde047;' : '');
-
-                        const weakDir = card.specialDir;
-                        div.innerHTML = `
-                            <div class="card-energy-hint" style="${costBadgeStyle}">${playCost}⚡</div>
-                            ${tcgInfoBtnHTML}
-                            ${tcgCenterHTML}
-                            <div class="card-val-pos val-top ${weakDir === 'top' ? 'weak-side' : ''}">${card.top}</div>
-                            <div class="card-val-pos val-bottom ${weakDir === 'bottom' ? 'weak-side' : ''}">${card.bottom}</div>
-                            <div class="card-val-pos val-left ${weakDir === 'left' ? 'weak-side' : ''}">${card.left}</div>
-                            <div class="card-val-pos val-right ${weakDir === 'right' ? 'weak-side' : ''}">${card.right}</div>
-                        `;
-
-                        if (hasTCG) {
-                            const infoBtn = div.querySelector('.hand-card-info-btn');
-                            if (infoBtn) {
-                                infoBtn.onclick = (e) => {
-                                    e.stopPropagation();
-                                    showCardTCGDetails(card, 'hand', p, null);
-                                };
-                            }
-                        }
-                    }
-                    handEl.appendChild(div);
-                });
+        if (cell) {
+            div.classList.add(`card-${cell.owner}`);
+            if (newlyDeployedCellIndex === coreIdx) {
+                div.classList.add('anim-card-deploy');
+                newlyDeployedCellIndex = null;
             }
-            newlyDrawnCardIndex[p] = null;
-        });
 
-        renderCoachmarks();
-    } catch (err) {
-        console.error("Error en render():", err);
+            const eff = getEffectiveCardValues(coreIdx);
+            const isCondMatch = isBoardCellMatchingSelectedCardCondition(cell, activeSelectedHandCard, activePlayerForCond);
+            applyConditionGlowStyle(div, isCondMatch);
+            const tempShieldBadge = getDiamondTempShieldBadgeHTML(cell);
+
+            const stars = new Set(litStarsByCell[coreIdx] || []);
+            if (eff && eff.boosted) {
+                if (eff.boosted.top) {
+                    stars.add("star-top-1");
+                    stars.add("star-top-2");
+                }
+                if (eff.boosted.bottom) {
+                    stars.add("star-bottom-1");
+                    stars.add("star-bottom-2");
+                }
+                if (eff.boosted.left) {
+                    stars.add("star-left-1");
+                    stars.add("star-left-2");
+                }
+                if (eff.boosted.right) {
+                    stars.add("star-right-1");
+                    stars.add("star-right-2");
+                }
+            }
+
+            const starHtml = [
+                'star-top-1', 'star-top-2', 'star-bottom-1', 'star-bottom-2',
+                'star-left-1', 'star-left-2', 'star-right-1', 'star-right-2'
+            ].map(st => `<span class="card-line-star ${st} ${stars.has(st) ? 'lit' : ''}">⭐</span>`).join('');
+
+            const valTopClass = `card-val ${eff.boosted && eff.boosted.top ? 'boosted' : ''}`;
+            const valBottomClass = `card-val ${eff.boosted && eff.boosted.bottom ? 'boosted' : ''}`;
+            const valLeftClass = `card-val ${eff.boosted && eff.boosted.left ? 'boosted' : ''}`;
+            const valRightClass = `card-val ${eff.boosted && eff.boosted.right ? 'boosted' : ''}`;
+
+            const diagHtml = diagonalActive ? `
+                <div class="val-wrapper val-top-left" style="top:3px; left:4px; font-size:0.46rem; color:#fde047;">${eff['top-left'].toFixed(1)}</div>
+                <div class="val-wrapper val-top-right" style="top:3px; right:4px; font-size:0.46rem; color:#fde047;">${eff['top-right'].toFixed(1)}</div>
+                <div class="val-wrapper val-bottom-left" style="bottom:3px; left:4px; font-size:0.46rem; color:#fde047;">${eff['bottom-left'].toFixed(1)}</div>
+                <div class="val-wrapper val-bottom-right" style="bottom:3px; right:4px; font-size:0.46rem; color:#fde047;">${eff['bottom-right'].toFixed(1)}</div>
+            ` : '';
+
+            const gem = cell.gemRevealed;
+            const iconHtml = gem ? (isClassic ? `<span style="font-size: 1.4rem;">${GEM_CLASSIC_ICONS[gem.id] || '💎'}</span>` : (GEM_SVGS[gem.id] || '')) : '';
+            const tcgShort = getCardTCGShortPillHTML(cell);
+
+            div.innerHTML = `
+                ${starHtml}
+                <div class="val-wrapper val-top"><span class="${valTopClass}">${eff.top}</span></div>
+                <div class="val-wrapper val-bottom"><span class="${valBottomClass}">${eff.bottom}</span></div>
+                <div class="val-wrapper val-left"><span class="${valLeftClass}">${eff.left}</span></div>
+                <div class="val-wrapper val-right"><span class="${valRightClass}">${eff.right}</span></div>
+                ${diagHtml}
+                <div class="cell-content">
+                    <div class="gem-pod">
+                        ${iconHtml}
+                        ${gem ? `<button type="button" class="gem-info-btn" title="Info gema">ℹ️</button>` : ''}
+                        <button type="button" class="card-tcg-info-btn" title="Ver poder TCG de la carta">🎴</button>
+                    </div>
+                    ${gem ? `<span style="font-size: 0.56rem; font-weight: bold; color: #fbbf24; line-height: 1.05; margin-top: 1px;">${gem.name}</span>` : ''}
+                    ${gem ? `<span style="font-size: 0.45rem; color: #e2e8f0; line-height: 1.05; max-width: 96%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${gem.desc}</span>` : ''}
+                    ${tcgShort ? `<span class="board-tcg-pill" title="Ver detalle del poder TCG">${tcgShort}</span>` : ''}
+                </div>
+                ${tempShieldBadge}
+            `;
+
+            const gemInfoBtn = div.querySelector('.gem-info-btn');
+            if (gemInfoBtn && gem) {
+                gemInfoBtn.onclick = (e) => {
+                    e.stopPropagation();
+                    showGemDetails(gem, true, cell.owner);
+                };
+            }
+
+            const tcgInfoBtn = div.querySelector('.card-tcg-info-btn');
+            if (tcgInfoBtn) {
+                tcgInfoBtn.onclick = (e) => {
+                    e.stopPropagation();
+                    showCardTCGDetails(cell, 'board', cell.owner, coreIdx);
+                };
+            }
+
+            const boardTcgPill = div.querySelector('.board-tcg-pill');
+            if (boardTcgPill) {
+                boardTcgPill.onclick = (e) => {
+                    e.stopPropagation();
+                    showCardTCGDetails(cell, 'board', cell.owner, coreIdx);
+                };
+            }
+        } else {
+            const isGemRevealed = revealedBoardGems[coreIdx];
+            const diagHtml = diagonalActive ? `
+                <div class="val-wrapper val-top-left" style="top:3px; left:4px; font-size:0.46rem; color:#94a3b8;">·</div>
+                <div class="val-wrapper val-top-right" style="top:3px; right:4px; font-size:0.46rem; color:#94a3b8;">·</div>
+                <div class="val-wrapper val-bottom-left" style="bottom:3px; left:4px; font-size:0.46rem; color:#94a3b8;">·</div>
+                <div class="val-wrapper val-bottom-right" style="bottom:3px; right:4px; font-size:0.46rem; color:#94a3b8;">·</div>
+            ` : '';
+
+            if (isGemRevealed && gemObj) {
+                const iconHtml = isClassic ? `<span style="font-size: 1.4rem;">${GEM_CLASSIC_ICONS[gemObj.id] || '💎'}</span>` : (GEM_SVGS[gemObj.id] || '');
+                div.innerHTML = `
+                    ${diagHtml}
+                    <div class="cell-content">
+                        <div class="gem-pod">
+                            ${iconHtml}
+                            <button type="button" class="gem-info-btn" title="Info gema">ℹ️</button>
+                        </div>
+                        <span style="font-size: 0.56rem; font-weight: bold; color: #fbbf24; line-height: 1.05; margin-top: 1px;">${gemObj.name}</span>
+                        <span style="font-size: 0.45rem; color: #e2e8f0; line-height: 1.05; max-width: 96%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${gemObj.desc}</span>
+                    </div>
+                `;
+                const gemInfoBtn = div.querySelector('.gem-info-btn');
+                if (gemInfoBtn) {
+                    gemInfoBtn.onclick = (e) => {
+                        e.stopPropagation();
+                        showGemDetails(gemObj, false, null);
+                    };
+                }
+            } else {
+                const hiddenGemIconHtml = isClassic
+                    ? `<span class="hidden-gem-icon hidden-gem-classic" aria-hidden="true">💎</span>`
+                    : HIDDEN_GEM_MYSTERY_SVG;
+                div.innerHTML = `
+                    ${diagHtml}
+                    <div class="cell-content">
+                        <div class="hidden-gem-stack" aria-hidden="true">
+                            ${hiddenGemIconHtml}
+                            <span class="hidden-gem-qmark">?</span>
+                        </div>
+                        <span style="font-size: 0.46rem; color: rgba(148, 163, 184, 0.72); font-weight: 700;">Oculta</span>
+                    </div>
+                `;
+            }
+        }
+
+        } catch (cellErr) {
+            console.warn('Error renderizando celda', coreIdx, cellErr);
+            if (cell && cell.owner) {
+                div.classList.add(`card-${cell.owner}`);
+                div.innerHTML = `<div class="cell-content"><span style="font-size:0.75rem;font-weight:bold;">${cell.top ?? '?'}/${cell.right ?? '?'}/${cell.bottom ?? '?'}/${cell.left ?? '?'}</span></div>`;
+            }
+        }
+        grid.appendChild(div);
     }
+
+    if (atkPanel && !atkPanel.classList.contains('hidden') && selectedBoardIndex !== null) {
+        updateAttackButtonsState(selectedBoardIndex);
+    }
+}
+
+function updateAttackButtonsState(idx) {
+    const directions = ['top', 'bottom', 'left', 'right', 'top-left', 'top-right', 'bottom-left', 'bottom-right'];
+    const atkPanel = document.getElementById('attack-panel');
+    if (!atkPanel) return;
+
+    const buttons = atkPanel.querySelectorAll('.btn-attack');
+    const diagonalAllowed = isDiagonalOptionEnabled() && isDiagonalActive;
+
+    buttons.forEach(btn => {
+        const title = btn.title || "";
+        let mappedDir = null;
+        if (title.includes("Arriba-Izquierda")) mappedDir = "top-left";
+        else if (title.includes("Arriba-Derecha")) mappedDir = "top-right";
+        else if (title.includes("Abajo-Izquierda")) mappedDir = "bottom-left";
+        else if (title.includes("Abajo-Derecha")) mappedDir = "bottom-right";
+        else if (title.includes("Arriba")) mappedDir = "top";
+        else if (title.includes("Abajo")) mappedDir = "bottom";
+        else if (title.includes("Izquierda")) mappedDir = "left";
+        else if (title.includes("Derecha")) mappedDir = "right";
+
+        if (!mappedDir) return;
+
+        const isDiagBtn = mappedDir.includes('-');
+        if (isDiagBtn) {
+            btn.classList.toggle('diagonal-hidden', !diagonalAllowed);
+            if (!diagonalAllowed) {
+                btn.disabled = true;
+                return;
+            }
+        } else {
+            btn.classList.remove('diagonal-hidden');
+        }
+
+        const targetInfo = getAttackTarget(idx, mappedDir);
+        const canAttackDir = Boolean(
+            targetInfo &&
+            targetInfo.targetIdx !== null &&
+            board[targetInfo.targetIdx] &&
+            board[targetInfo.targetIdx].owner !== turn &&
+            !board[targetInfo.targetIdx].isProtected
+        );
+
+        btn.disabled = !canAttackDir;
+    });
+}
+
+function renderHand(player) {
+    const handEl = document.getElementById(`hand-${player}`);
+    const labelEl = document.getElementById(`label-hand-${player}`);
+    if (!handEl) return;
+
+    if (labelEl) {
+        const isTCGActive = canPlayerUseTCG(player);
+        const tcgTag = isTCGActive ? ' 🎴' : '';
+        if (player === 'red') {
+            labelEl.innerText = gameMode === 'ai' ? `Mano Jugador Rojo (Vos)${tcgTag}` : `Mano Jugador Rojo${tcgTag}`;
+        } else {
+            labelEl.innerText = gameMode === 'ai' ? `Mano IA (Azul)${tcgTag}` : `Mano Jugador Azul${tcgTag}`;
+        }
+    }
+
+    if (hands && Array.isArray(hands[player])) {
+        hands[player] = hands[player].filter(c => c && c !== false && typeof c === 'object');
+    }
+    handEl.innerHTML = '';
+    const demoRunning = isDemoRegressionActive();
+    const isHumanHand = !demoRunning && ((gameMode === 'online' && player === myRole) || (gameMode === 'ai' && player === 'red'));
+    const isMyTurnNow = !demoRunning && ((gameMode === 'online' && turn === myRole) || (gameMode === 'ai' && turn === 'red'));
+    const showTCGInfoOnCard = canPlayerUseTCG(player) || demoRunning;
+
+    (hands[player] || []).forEach((card, idx) => {
+        const div = document.createElement('div');
+        try {
+        div.className = `card-item ${player}`;
+
+        if (newlyDrawnCardIndex[player] === idx) {
+            div.classList.add('anim-card-draw');
+            newlyDrawnCardIndex[player] = null;
+        }
+
+        if (discardingCardInfo.player === player && discardingCardInfo.cardIndex === idx) {
+            div.classList.add('anim-card-discard');
+        }
+
+        const isCardRevealedByEffect = Boolean(
+            card.revealedToOpponent ||
+            (revealOpponentHand && revealOpponentHand[player]) ||
+            demoRunning
+        );
+
+        if (!isHumanHand && !isCardRevealedByEffect) {
+            div.classList.add('hidden-card');
+            div.innerHTML = `<span style="font-size: 0.7rem; color: #94a3b8;">?</span>`;
+            handEl.appendChild(div);
+            return;
+        }
+
+        const playCost = getCardPlayEnergyCost(card, player);
+        if (isHumanHand && selectedHandIndex === idx && selectedCard !== null && isMyTurnNow) {
+            div.classList.add('selected');
+        } else if (!isHumanHand || !isMyTurnNow || currentEnergy < playCost) {
+            div.classList.add('disabled-energy');
+        }
+
+        if (showTCGInfoOnCard && card.powerEffect && card.powerEffect !== 'none') {
+            div.classList.add('has-tcg-power');
+        }
+
+        const hasTCG = showTCGInfoOnCard && card.powerEffect && card.powerEffect !== 'none';
+        const effMeta = getTCGGemMeta(card.powerEffect);
+        const condMeta = (card.powerCondition && card.powerCondition !== 'none') ? getTCGGemMeta(card.powerCondition) : null;
+        const targetGemMeta = card.targetGemId ? getTCGGemMeta(card.targetGemId) : null;
+
+        let tcgCenterHtml = '';
+        if (hasTCG) {
+            if (card.powerEffect === 'jump_reveal_gem' || card.powerEffect === 'refund_energy_1' || card.powerEffect === 'discount_energy_1') {
+                const tIcon = targetGemMeta ? targetGemMeta.icon : '💎';
+                tcgCenterHtml = `
+                    <div class="hand-tcg-center">
+                        <span class="hand-tcg-icons">${effMeta.icon}➜${tIcon}</span>
+                    </div>
+                `;
+            } else {
+                const cIcon = condMeta ? condMeta.icon : '✨';
+                tcgCenterHtml = `
+                    <div class="hand-tcg-center">
+                        <span class="hand-tcg-icons">${cIcon}➜${effMeta.icon}</span>
+                    </div>
+                `;
+            }
+        }
+
+        const topWeak = card.specialDir === 'top' ? 'weak-side' : '';
+        const bottomWeak = card.specialDir === 'bottom' ? 'weak-side' : '';
+        const leftWeak = card.specialDir === 'left' ? 'weak-side' : '';
+        const rightWeak = card.specialDir === 'right' ? 'weak-side' : '';
+
+        div.innerHTML = `
+            <span class="card-energy-hint">${playCost}⚡</span>
+            <span class="card-val-pos val-top ${topWeak}">${card.top}</span>
+            <span class="card-val-pos val-bottom ${bottomWeak}">${card.bottom}</span>
+            <span class="card-val-pos val-left ${leftWeak}">${card.left}</span>
+            <span class="card-val-pos val-right ${rightWeak}">${card.right}</span>
+            ${tcgCenterHtml}
+            ${showTCGInfoOnCard ? `<button type="button" class="hand-card-info-btn" title="Ver detalle del poder TCG">ℹ️</button>` : ''}
+        `;
+
+        if (isHumanHand) {
+            div.onclick = () => selectHandCard(player, idx);
+        }
+
+        const infoBtn = div.querySelector('.hand-card-info-btn');
+        if (infoBtn) {
+            infoBtn.onclick = (e) => {
+                e.stopPropagation();
+                showCardTCGDetails(card, 'hand', player, null);
+            };
+        }
+
+        } catch (cardErr) {
+            console.warn('Error renderizando carta en mano', player, idx, cardErr);
+            div.className = `card-item ${player}`;
+            div.innerHTML = `<span style="font-size:0.65rem;font-weight:bold;">${(card && card.val) ? card.val : '?'}</span>`;
+        }
+        handEl.appendChild(div);
+    });
 }

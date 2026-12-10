@@ -18,7 +18,6 @@
 
     <script src="https://www.gstatic.com/firebasejs/9.22.1/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.22.1/firebase-database-compat.js"></script>
-    <!-- Importamos la lógica de poderes TCG -->
     <script src="tcg-powers.js"></script>
     <link rel="stylesheet" href="style.css">
 </head>
@@ -112,8 +111,10 @@
           <input type="checkbox" id="check-haptic">
         </div>
 
-        <div class="setting-item" style="align-items: center; margin-top: 4px;">
+        <div class="setting-item" style="align-items: center; margin-top: 4px; gap: 6px;">
           <button type="button" id="btn-reset-coachmarks" class="btn-lobby" style="width: 100%; padding: 7px; background: #334155;">🎯 Reiniciar Guía (Coachmarks)</button>
+          <button type="button" id="btn-toggle-demo-regression" class="btn-lobby" style="width: 100%; padding: 7px; background: #0369a1; border: 1px solid #38bdf8;">🧪 Iniciar Prueba IA vs IA (Demo)</button>
+          <button type="button" id="btn-open-demo-decks" class="btn-lobby" style="width: 100%; padding: 7px; background: #4338ca; border: 1px solid #818cf8;">🃏 Mazos de Prueba IA vs IA</button>
         </div>
 
         <button id="btn-close-settings" class="btn-settings-close">Guardar y Cerrar</button>
@@ -129,12 +130,44 @@
       </div>
     </div>
 
+    <div id="modal-demo-decks" class="modal-overlay" style="display: none;">
+      <div class="modal-content-settings" style="max-width: 380px;">
+        <h2>🃏 Mazos de Prueba IA vs IA</h2>
+        <div class="mode-selector" style="margin-bottom: 8px;">
+          <button type="button" id="btn-demo-tab-red" class="btn-mode active">🔴 IA Roja</button>
+          <button type="button" id="btn-demo-tab-blue" class="btn-mode">🔵 IA Azul</button>
+        </div>
+        <div class="setting-item" style="margin-bottom: 8px;">
+          <label for="select-demo-deck-submode">Tipo de Mazo:</label>
+          <select id="select-demo-deck-submode">
+            <option value="preset">📌 Preasignado</option>
+            <option value="custom">🛠️ Custom</option>
+          </select>
+        </div>
+        <div id="demo-deck-slots-container" style="max-height: 50vh; overflow-y: auto; padding-right: 4px; text-align: left;"></div>
+        <div style="display: flex; gap: 6px; margin-top: 10px;">
+          <button type="button" id="btn-save-demo-deck" class="btn-settings-close" style="margin-top: 0; flex: 1;">Guardar</button>
+          <button type="button" id="btn-close-demo-decks" class="btn-lobby" style="flex: 0.6; background: #334155;">Cerrar</button>
+        </div>
+      </div>
+    </div>
+
     <div class="container" id="game-container">
         <div class="header">
             <h1 class="title">💎 9 GEMAS <span style="font-size: 0.65rem; color: #94a3b8; font-weight: normal;">v1.9.9</span></h1>
             <div style="display: flex; justify-content: center; align-items: center; gap: 6px; margin-top: 2px;">
                 <p class="subtitle">Duelo de Cristales Reales</p>
                 <span id="tcg-mode-badge" style="font-size: 0.5rem; font-weight: 800; padding: 1px 5px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.2); background: rgba(0,0,0,0.3);">NORMAL</span>
+            </div>
+        </div>
+
+        <div id="demo-regression-bar" class="hidden" style="display: flex; justify-content: space-between; align-items: center; gap: 4px; background: rgba(14, 165, 233, 0.16); border: 1px solid #38bdf8; border-radius: 8px; padding: 4px 7px; margin-bottom: 4px;">
+            <span style="font-size: 0.56rem; font-weight: 800; color: #7dd3fc;">🧪 DEMO IA vs IA</span>
+            <div style="display: flex; align-items: center; gap: 4px;">
+                <button type="button" id="btn-demo-pause" class="btn-lobby" style="padding: 2px 6px; font-size: 0.54rem;">⏸️ Pausar</button>
+                <button type="button" id="btn-demo-slower" class="btn-lobby" style="padding: 2px 6px; font-size: 0.54rem; background: #334155;">➖</button>
+                <span id="demo-speed-value" style="font-size: 0.56rem; font-weight: 900; color: #fbbf24; min-width: 34px; text-align: center;">1x</span>
+                <button type="button" id="btn-demo-faster" class="btn-lobby" style="padding: 2px 6px; font-size: 0.54rem; background: #334155;">➕</button>
             </div>
         </div>
 
@@ -176,7 +209,6 @@
             <div id="dynamic-grid" class="dynamic-grid mode-3x3"></div>
         </div>
 
-        <!-- Coachmark contextual flotante -->
         <div id="coachmark-bubble" class="coachmark-bubble hidden" role="status" aria-live="polite">
             <div class="coachmark-top">
                 <span id="coachmark-step-badge" class="coachmark-badge">Guía 1/3</span>
@@ -188,7 +220,6 @@
             <p id="coachmark-text" class="coachmark-text"></p>
         </div>
 
-      
         <div id="attack-panel" class="attack-panel hidden">
             <div style="display: flex; justify-content: space-between; width: 100%; margin-bottom: 4px; align-items: center;">
                 <span style="font-size: 0.65rem; color: #fbbf24; font-weight: bold;">Atacar (1⚡ - 8 Direcciones):</span>
@@ -210,14 +241,6 @@
         </div>
 
         <div class="actions-grid">
-            <button id="btn-action-draw" onclick="actionDrawCard()" class="btn-action">
-                🔵 Robar 1 (1⚡)
-                <span id="indicator-draw" class="energy-indicator hidden">⚡+1</span>
-            </button>
-            <button id="btn-action-recover" onclick="actionRecoverDiscard()" class="btn-action">
-                🟨 Recup. 2 (1⚡)
-                <span id="indicator-recover" class="energy-indicator hidden">⚡+1</span>
-            </button>
             <button id="btn-action-discard-opp" onclick="actionDiscardOpponent()" class="btn-action">
                 🖤 Descartar Rival (1⚡)
                 <span id="indicator-discard" class="energy-indicator hidden">⚡+1</span>
@@ -246,7 +269,7 @@
             <div id="label-hand-red" class="hand-title" style="color: #f43f5e;">Mano Jugador Rojo (Vos)</div>
             <div class="hand-row-layout">
                 <div id="pile-discard-red" class="mini-pile-box" title="Descarte Rojo">
-                    <span>Descarte</span>
+                    <span>Desc.</span>
                     <span id="discard-count-red" class="count">0</span>
                 </div>
                 <div id="hand-red" class="hand-cards"></div>
@@ -261,7 +284,7 @@
             <div id="label-hand-blue" class="hand-title" style="color: #38bdf8;">Mano Jugador Azul</div>
             <div class="hand-row-layout">
                 <div id="pile-discard-blue" class="mini-pile-box" title="Descarte Azul">
-                    <span>Descarte</span>
+                    <span>Desc.</span>
                     <span id="discard-count-blue" class="count">0</span>
                 </div>
                 <div id="hand-blue" class="hand-cards"></div>
@@ -283,7 +306,6 @@
         </div>
     </div>
 
-    <!-- Modal Estético de Detalle de Poder TCG de Carta -->
     <div id="card-tcg-modal" class="modal" onclick="closeCardTCGModal()">
         <div class="modal-content-victory tcg-detail-modal" onclick="event.stopPropagation()">
             <div class="tcg-modal-header">
@@ -337,5 +359,6 @@
     </div>
 
     <script src="script.js"></script>
+    <script src="demo-regression.js"></script>
 </body>
 </html>
