@@ -145,6 +145,62 @@ function applyConditionGlowStyle(div, isCondMatch) {
     }
 }
 
+// --- SUBMODO PUENTE DE CONDICIONES ---
+let bridgeConditionActive = false;
+let bridgeConditionGemId = null;
+
+function isConditionBridgeSubmodeEnabled() {
+    if (!isTCGModeEnabled()) return false;
+    const sel = document.getElementById('select-tcg-submode');
+    const raw = sel ? sel.value : localStorage.getItem(STORAGE_KEYS.tcgSubmode);
+    return raw === 'bridge' || raw === 'condition_bridge';
+}
+
+function getEffectiveConditionBridgeGemId(player = turn) {
+    if (!isConditionBridgeSubmodeEnabled()) return null;
+    if (bridgeConditionActive && bridgeConditionGemId) return bridgeConditionGemId;
+
+    const activePlayer = (gameMode === 'online' && myRole) ? myRole : player;
+    const hand = hands[activePlayer] || [];
+    if (selectedHandIndex !== null && hand[selectedHandIndex]) {
+        const req = getRequiredGemIdForSelectedCard(hand[selectedHandIndex]);
+        if (req && req !== 'any') return req;
+    }
+
+    const controlledOnBoard = board.find(c => c && c.owner === activePlayer && c.gemRevealed && c.gemRevealed.id);
+    if (controlledOnBoard) return controlledOnBoard.gemRevealed.id;
+
+    return null;
+}
+
+function syncConditionBridgeState(player = turn) {
+    if (!isConditionBridgeSubmodeEnabled()) {
+        bridgeConditionActive = false;
+        bridgeConditionGemId = null;
+        return;
+    }
+    const bridgeGem = getEffectiveConditionBridgeGemId(player);
+    bridgeConditionGemId = bridgeGem;
+    bridgeConditionActive = Boolean(bridgeGem);
+}
+
+function isCardBridgeEligible(card, player) {
+    if (!isConditionBridgeSubmodeEnabled() || !card) return false;
+    if (isCardTCGConditionMetNow(card, player)) return true;
+    const reqGem = getRequiredGemIdForSelectedCard(card);
+    if (!reqGem) return false;
+    if (!bridgeConditionActive || !bridgeConditionGemId) return false;
+    return reqGem === 'any' || reqGem === bridgeConditionGemId;
+}
+
+function applyBridgeGlowStyle(div, isBridgeMatch) {
+    if (!div) return;
+    if (isBridgeMatch) {
+        div.style.borderColor = '#facc15';
+        div.style.boxShadow = '0 0 0 2px rgba(250, 204, 21, 0.95), 0 0 14px rgba(250, 204, 21, 0.78)';
+    }
+}
+
 function isCardTCGConditionMetNow(card, player) {
     if (!card || !card.powerEffect || card.powerEffect === 'none') return false;
     if (card.powerEffect === 'jump_reveal_gem') return true;
@@ -164,9 +220,10 @@ function getSelectedCardStatusTag(card, player) {
     const baseCost = typeof card.energyCost === 'number' ? card.energyCost : 2;
     const hasDiscount = playCost < baseCost;
     const condMet = isCardTCGConditionMetNow(card, player);
+    const bridgeMet = isCardBridgeEligible(card, player);
 
     if (hasDiscount) return ' • 🔥 Activa';
-    if (condMet) return ' • ⚡ Lista';
+    if (condMet || bridgeMet) return ' • ⚡ Lista';
     return '';
 }
 
@@ -324,7 +381,7 @@ function showCardTCGDetails(card, locationType, player, boardIdx) {
                 statusPillEl.innerText = shieldInfo.pillText;
                 statusPillEl.classList.remove('inactive');
             } else {
-                const ready = isCardTCGConditionMetNow(card, player);
+                const ready = isCardTCGConditionMetNow(card, player) || isCardBridgeEligible(card, player);
                 statusPillEl.innerText = locationType === 'hand'
                     ? (ready ? '✅ Condición cumplida: recuperás +1⚡ al jugar' : `🔒 Requiere controlar ${gName} al jugar`)
                     : '⚡ Carta Chispa desplegada';
@@ -345,7 +402,7 @@ function showCardTCGDetails(card, locationType, player, boardIdx) {
                 statusPillEl.innerText = shieldInfo.pillText;
                 statusPillEl.classList.remove('inactive');
             } else {
-                const ready = isCardTCGConditionMetNow(card, player);
+                const ready = isCardTCGConditionMetNow(card, player) || isCardBridgeEligible(card, player);
                 statusPillEl.innerText = locationType === 'hand'
                     ? (ready ? '✅ Descuento activo: cuesta 1⚡ en vez de 2⚡' : `🔒 Requiere controlar ${gName} para descuento`)
                     : '🗡️ Carta Filo desplegada';
@@ -375,7 +432,7 @@ function showCardTCGDetails(card, locationType, player, boardIdx) {
 
         if (statusPillEl) {
             if (locationType === 'hand') {
-                const ready = isCardTCGConditionMetNow(card, player);
+                const ready = isCardTCGConditionMetNow(card, player) || isCardBridgeEligible(card, player);
                 statusPillEl.innerText = ready
                     ? '✅ Condición cumplida: se activará al desplegar'
                     : `🔒 Requiere cumplir condición (${condMeta ? condMeta.shortName : 'gema'})`;
@@ -456,13 +513,15 @@ function isAITCGModeEnabled() {
 function getTCGSubmode() {
     const sel = document.getElementById('select-tcg-submode');
     const raw = sel ? sel.value : localStorage.getItem(STORAGE_KEYS.tcgSubmode);
-    return raw === 'custom' ? 'custom' : 'preset';
+    if (raw === 'custom') return 'custom';
+    if (raw === 'bridge' || raw === 'condition_bridge') return 'bridge';
+    return 'preset';
 }
 
 function getTCGSaveStorageKey(player, submode = getTCGSubmode()) {
-    return submode === 'custom'
-        ? `9gemas_tcg_deck_custom_${player}`
-        : `9gemas_tcg_deck_preset_${player}`;
+    if (submode === 'custom') return `9gemas_tcg_deck_custom_${player}`;
+    if (submode === 'bridge') return `9gemas_tcg_deck_bridge_${player}`;
+    return `9gemas_tcg_deck_preset_${player}`;
 }
 
 function isToroidalOptionEnabled() {
@@ -621,7 +680,6 @@ const GEM_TYPES = [
     { id: 'marron', name: 'Cuarzo', pts: 1, type: 'special', desc: 'Iguala al mayor' }
 ];
 
-// 5 Tríos originales por control de gemas
 const GEM_TRIO_COMBOS = [
     { name: 'Trío Primario', gems: ['rojo', 'azul', 'amarillo'], pts: 1 },
     { name: 'Trío Cálido', gems: ['rojo', 'amarillo', 'naranja'], pts: 1 },
@@ -673,7 +731,6 @@ let discardingCardInfo = { player: null, cardIndex: null };
 let lastComboSignatures = { red: "", blue: "" };
 let comboFlashTriggers = { red: true, blue: true };
 
-// --- MODO TUTORIAL JUGADA POR JUGADA ---
 let isTutorialSession = false;
 let tutorialStep = 0;
 let tutorialTurnCount = 1;
@@ -1360,6 +1417,7 @@ if (document.readyState === 'loading') {
     initGameApp();
 }
 
+
 function toggleLogExpand() {
     playSound('click');
     triggerVibrate(20);
@@ -1495,10 +1553,13 @@ function initSettingsManager() {
 
     if (selectTcgSubmode) {
         const savedSubmode = localStorage.getItem(STORAGE_KEYS.tcgSubmode) || 'preset';
-        selectTcgSubmode.value = savedSubmode === 'custom' ? 'custom' : 'preset';
+        selectTcgSubmode.value = (savedSubmode === 'custom' || savedSubmode === 'bridge' || savedSubmode === 'condition_bridge')
+            ? savedSubmode
+            : 'preset';
         selectTcgSubmode.addEventListener('change', () => {
             playSound('click');
             localStorage.setItem(STORAGE_KEYS.tcgSubmode, selectTcgSubmode.value);
+            syncConditionBridgeState(turn);
             render();
         });
     }
@@ -1544,6 +1605,7 @@ function initSettingsManager() {
             playSound('click');
             if (tcgBuilderContainer) tcgBuilderContainer.classList.toggle('hidden', !checkTcgMode.checked);
             localStorage.setItem(STORAGE_KEYS.tcgMode, checkTcgMode.checked);
+            syncConditionBridgeState(turn);
             render();
         });
     }
@@ -1645,7 +1707,7 @@ function openTCGBuilderModal() {
     if (titleEl) {
         titleEl.innerText = submode === 'preset'
             ? 'Mazo TCG Preasignado'
-            : 'Constructor de Mazo TCG Custom';
+            : (submode === 'bridge' ? 'Mazo TCG • Puente de Condiciones' : 'Constructor de Mazo TCG Custom');
     }
     if (subEl) {
         subEl.innerText = submode === 'preset'
@@ -1950,7 +2012,6 @@ function switchGameMode(mode) {
     render();
 }
 
-// Barajado Fisher-Yates sin sesgo estadístico
 function shuffle(array) {
     const arr = Array.isArray(array) ? array.slice() : [];
     for (let i = arr.length - 1; i > 0; i--) {
@@ -2009,10 +2070,11 @@ function getCardPlayEnergyCost(card, player = turn) {
 }
 
 function generateTCGDeckForPlayer(player) {
-    const submode = player === 'blue' && gameMode === 'ai' ? 'custom' : getTCGSubmode();
+    const rawSubmode = player === 'blue' && gameMode === 'ai' ? 'custom' : getTCGSubmode();
+    const lookupSubmode = rawSubmode === 'bridge' ? 'preset' : rawSubmode;
     const customConfig = (player === 'blue' && gameMode === 'ai')
         ? generateAITCGDeckConfig()
-        : getSavedCustomTCGDeck(player, submode);
+        : getSavedCustomTCGDeck(player, lookupSubmode);
 
     return customConfig.map((item, idx) => {
         const slotVal = item.val || (TCG_DEEF_SLOTS[idx] ? TCG_DEEF_SLOTS[idx].val : 6);
@@ -2026,7 +2088,7 @@ function generateTCGDeckForPlayer(player) {
             targetGemId: item.targetGemId || null
         };
 
-        if (submode === 'preset' && typeof resolvePresetCardConfig === 'function') {
+        if (lookupSubmode === 'preset' && typeof resolvePresetCardConfig === 'function') {
             const freshPreset = resolvePresetCardConfig(slotVal, item.presetId);
             resolved = {
                 powerCondition: freshPreset.powerCondition,
@@ -2316,6 +2378,8 @@ function createInitialGameState() {
     lastTurnNotified = null;
     isMapamundiActive = false;
     isDiagonalActive = false;
+    bridgeConditionActive = false;
+    bridgeConditionGemId = null;
     revealOpponentHand = { red: false, blue: false };
 
     let initialLog = "Configura tu partida en el menú ⚙️.";
@@ -2324,7 +2388,9 @@ function createInitialGameState() {
             ? "Modo IA con Mazo TCG Activo."
             : "Modo IA Estándar (sin poderes TCG).";
     } else if (isPlayerTCG) {
-        initialLog = `Modo TCG (${getTCGSubmode() === 'preset' ? 'Preasignado' : 'Custom'}) Activo. ¡Mazo cargado!`;
+        const sub = getTCGSubmode();
+        const subLabel = sub === 'bridge' ? 'Puente de Condiciones' : (sub === 'custom' ? 'Custom' : 'Preasignado');
+        initialLog = `Modo TCG (${subLabel}) Activo. ¡Mazo cargado!`;
     }
 
     return {
@@ -2674,6 +2740,8 @@ function startTurn(player) {
 
     isMapamundiActive = false;
     isDiagonalActive = false;
+    bridgeConditionActive = false;
+    bridgeConditionGemId = null;
     usedRedEnergyBonusThisTurn = false;
     usedBlueEnergyBonusThisTurn = false;
     usedYellowEnergyBonusThisTurn = false;
@@ -3598,7 +3666,6 @@ function processAttackLogic(idx, targetIdx, dir, oppSide) {
     syncGameState(logText);
 }
 
-// Combos originales por control de gemas (5 tríos)
 function getGemTrioCombosForPlayer(player) {
     const controlledGemIndicesById = {};
 
@@ -3801,6 +3868,7 @@ function render() {
         gems = shuffle(GEM_TYPES);
     }
     syncPermanentBoardEffects();
+    syncConditionBridgeState(turn);
 
     const turnInd = document.getElementById('turn-indicator');
     const energyBadge = document.getElementById('energy-badge');
@@ -3815,7 +3883,9 @@ function render() {
         const submode = getTCGSubmode();
         const isAiTCG = gameMode === 'ai' && isAITCGModeEnabled();
         if (isTCG) {
-            tcgBadge.innerText = submode === 'preset' ? 'TCG • PREASIGNADO' : 'TCG • CUSTOM';
+            if (submode === 'bridge') tcgBadge.innerText = 'TCG • PUENTE';
+            else if (submode === 'custom') tcgBadge.innerText = 'TCG • CUSTOM';
+            else tcgBadge.innerText = 'TCG • PREASIGNADO';
             tcgBadge.style.color = '#fbbf24';
             tcgBadge.style.borderColor = 'rgba(251, 191, 36, 0.5)';
             tcgBadge.style.background = 'rgba(251, 191, 36, 0.15)';
@@ -4014,6 +4084,7 @@ function renderDynamicGrid(redCombos, blueCombos) {
     const activeSelectedHandCard = (selectedCard && selectedHandIndex !== null && hands[activePlayerForCond])
         ? hands[activePlayerForCond][selectedHandIndex]
         : null;
+    const bridgeGemId = getEffectiveConditionBridgeGemId(activePlayerForCond);
 
     grid.innerHTML = '';
     const isClassic = document.body.classList.contains('skin-classic');
@@ -4048,6 +4119,9 @@ function renderDynamicGrid(redCombos, blueCombos) {
             isMirror = (r5 === 0 || r5 === 4 || c5 === 0 || c5 === 4);
         }
 
+        div.dataset.coreIdx = String(coreIdx);
+        div.dataset.vIdx = String(vIdx);
+        div.dataset.isMirror = isMirror ? '1' : '0';
         const cell = (board[coreIdx] && board[coreIdx] !== false && typeof board[coreIdx] === 'object') ? board[coreIdx] : null;
         const gemObj = gems[coreIdx];
 
@@ -4079,7 +4153,7 @@ function renderDynamicGrid(redCombos, blueCombos) {
                     <div class="val-wrapper val-right"><span class="${valRightClass}">${eff.right}</span></div>
                     ${diagHtml}
                     <div class="cell-content">
-                        <span class="mirror-tag" style="font-size:0.44rem; font-weight:800; color:#e2e8f0; background:rgba(15,23,42,0.75); padding:0 3px; border-radius:3px;">ESPEJO</span>
+                        <span class="mirror-label">ESPEJO</span>
                         ${tcgShort ? `<span class="board-tcg-pill" style="font-size:0.42rem; padding:0 3px; margin-top:1px;">${tcgShort}</span>` : ''}
                     </div>
                     ${tempShieldBadge}
@@ -4090,7 +4164,7 @@ function renderDynamicGrid(redCombos, blueCombos) {
                     const iconHtml = isClassic ? `<span style="font-size: 0.65rem;">${GEM_CLASSIC_ICONS[gemObj.id] || '💎'}</span>` : (GEM_SVGS[gemObj.id] || '');
                     div.innerHTML = `
                         <div class="cell-content">
-                            <span style="font-size:0.42rem; font-weight:800; color:#cbd5e1; background:rgba(15,23,42,0.75); padding:0 3px; border-radius:3px; margin-bottom:1px;">ESPEJO</span>
+                            <span class="mirror-label" style="margin-bottom:1px;">ESPEJO</span>
                             <div class="gem-pod" style="width:18px; height:18px; margin-bottom:1px;">${iconHtml}</div>
                             <span style="font-size: 0.44rem; font-weight: bold; color: #fbbf24; line-height: 1;">${gemObj.name}</span>
                         </div>
@@ -4098,7 +4172,7 @@ function renderDynamicGrid(redCombos, blueCombos) {
                 } else {
                     div.innerHTML = `
                         <div class="cell-content">
-                            <span style="font-size:0.44rem; font-weight:800; color:#cbd5e1; background:rgba(15,23,42,0.75); padding:0 3px; border-radius:3px;">ESPEJO</span>
+                            <span class="mirror-label">ESPEJO</span>
                         </div>
                     `;
                 }
@@ -4108,7 +4182,14 @@ function renderDynamicGrid(redCombos, blueCombos) {
         }
 
         div.classList.add('core-cell');
-        div.onclick = () => handleBoardClick(coreIdx);
+        div.onclick = () => {
+            if (dndSuppressNextClick) {
+                dndSuppressNextClick = false;
+                return;
+            }
+            handleBoardClick(coreIdx);
+        };
+        div.addEventListener('pointerdown', (e) => startBoardCellPointerDrag(e, coreIdx, div));
 
         if (flashCellIndices.has(coreIdx)) {
             div.classList.add('card-combo-flash');
@@ -4132,7 +4213,14 @@ function renderDynamicGrid(redCombos, blueCombos) {
 
             const eff = getEffectiveCardValues(coreIdx);
             const isCondMatch = isBoardCellMatchingSelectedCardCondition(cell, activeSelectedHandCard, activePlayerForCond);
+            const isBridgeCellMatch = Boolean(
+                isConditionBridgeSubmodeEnabled() &&
+                cell.gemRevealed &&
+                bridgeGemId &&
+                cell.gemRevealed.id === bridgeGemId
+            );
             applyConditionGlowStyle(div, isCondMatch);
+            applyBridgeGlowStyle(div, isBridgeCellMatch);
             const tempShieldBadge = getDiamondTempShieldBadgeHTML(cell);
 
             const stars = new Set(litStarsByCell[coreIdx] || []);
@@ -4221,6 +4309,15 @@ function renderDynamicGrid(redCombos, blueCombos) {
             }
         } else {
             const isGemRevealed = revealedBoardGems[coreIdx];
+            const isBridgeEmptyMatch = Boolean(
+                isConditionBridgeSubmodeEnabled() &&
+                isGemRevealed &&
+                gemObj &&
+                bridgeGemId &&
+                gemObj.id === bridgeGemId
+            );
+            applyBridgeGlowStyle(div, isBridgeEmptyMatch);
+
             const diagHtml = diagonalActive ? `
                 <div class="val-wrapper val-top-left" style="top:3px; left:4px; font-size:0.46rem; color:#94a3b8;">·</div>
                 <div class="val-wrapper val-top-right" style="top:3px; right:4px; font-size:0.46rem; color:#94a3b8;">·</div>
@@ -4333,7 +4430,10 @@ function renderHand(player) {
 
     if (labelEl) {
         const isTCGActive = canPlayerUseTCG(player);
-        const tcgTag = isTCGActive ? ' 🎴' : '';
+        const bridgeActiveLabel = (isTCGActive && isConditionBridgeSubmodeEnabled() && bridgeConditionGemId)
+            ? ` • 🔗 ${getTCGGemMeta(bridgeConditionGemId).shortName}`
+            : '';
+        const tcgTag = isTCGActive ? ` 🎴${bridgeActiveLabel}` : '';
         if (player === 'red') {
             labelEl.innerText = gameMode === 'ai' ? `Mano Jugador Rojo (Vos)${tcgTag}` : `Mano Jugador Rojo${tcgTag}`;
         } else {
@@ -4372,7 +4472,7 @@ function renderHand(player) {
 
         if (!isHumanHand && !isCardRevealedByEffect) {
             div.classList.add('hidden-card');
-            div.innerHTML = `<span style="font-size: 0.7rem; color: #94a3b8;">?</span>`;
+            div.innerHTML = `<span style="display:flex;align-items:center;justify-content:center;width:100%;height:100%;font-size:0.75rem;color:#94a3b8;">?</span>`;
             handEl.appendChild(div);
             return;
         }
@@ -4384,11 +4484,15 @@ function renderHand(player) {
             div.classList.add('disabled-energy');
         }
 
-        if (showTCGInfoOnCard && card.powerEffect && card.powerEffect !== 'none') {
+        const hasTCG = showTCGInfoOnCard && card.powerEffect && card.powerEffect !== 'none';
+        const bridgeMatch = hasTCG && isCardBridgeEligible(card, player);
+        if (hasTCG || bridgeMatch) {
             div.classList.add('has-tcg-power');
         }
+        if (bridgeMatch) {
+            applyBridgeGlowStyle(div, true);
+        }
 
-        const hasTCG = showTCGInfoOnCard && card.powerEffect && card.powerEffect !== 'none';
         const effMeta = getTCGGemMeta(card.powerEffect);
         const condMeta = (card.powerCondition && card.powerCondition !== 'none') ? getTCGGemMeta(card.powerCondition) : null;
         const targetGemMeta = card.targetGemId ? getTCGGemMeta(card.targetGemId) : null;
@@ -4428,7 +4532,14 @@ function renderHand(player) {
         `;
 
         if (isHumanHand) {
-            div.onclick = () => selectHandCard(player, idx);
+            div.onclick = () => {
+                if (dndSuppressNextClick) {
+                    dndSuppressNextClick = false;
+                    return;
+                }
+                selectHandCard(player, idx);
+            };
+            div.addEventListener('pointerdown', (e) => startHandCardPointerDrag(e, player, idx, div));
         }
 
         const infoBtn = div.querySelector('.hand-card-info-btn');
@@ -4446,4 +4557,351 @@ function renderHand(player) {
         }
         handEl.appendChild(div);
     });
+}
+
+
+// ============================================================================
+// DRAG & DROP OPCIONAL (MANO -> TABLERO Y TABLERO -> ATAQUE DIRECCIONAL)
+// Mantiene 100% intacto el flujo tradicional por toque/clic.
+// ============================================================================
+let dndState = null;
+let dndSuppressNextClick = false;
+
+function cleanupPointerDrag() {
+    if (!dndState) return;
+    if (dndState.sourceEl && dndState.pointerId !== undefined && typeof dndState.sourceEl.releasePointerCapture === 'function') {
+        try {
+            if (dndState.sourceEl.hasPointerCapture(dndState.pointerId)) {
+                dndState.sourceEl.releasePointerCapture(dndState.pointerId);
+            }
+        } catch (_) {}
+    }
+    if (dndState.ghostEl && dndState.ghostEl.parentNode) {
+        dndState.ghostEl.remove();
+    }
+    if (dndState.sourceEl) {
+        dndState.sourceEl.classList.remove('dnd-dragging-source', 'dnd-dragging-attacker');
+    }
+    document.querySelectorAll(
+        '.dnd-drop-valid, .dnd-drop-hover, .dnd-attack-target-valid, .dnd-attack-target-hover'
+    ).forEach(el => {
+        el.classList.remove(
+            'dnd-drop-valid',
+            'dnd-drop-hover',
+            'dnd-attack-target-valid',
+            'dnd-attack-target-hover'
+        );
+    });
+    window.removeEventListener('pointermove', onPointerDragMove);
+    window.removeEventListener('pointerup', onPointerDragEnd);
+    window.removeEventListener('pointercancel', onPointerDragCancel);
+    dndState = null;
+}
+
+function getValidAttackDirectionsMapForCell(fromIdx) {
+    const dirMap = {};
+    const directions = ['top', 'bottom', 'left', 'right', 'top-left', 'top-right', 'bottom-left', 'bottom-right'];
+    directions.forEach(dir => {
+        const info = getAttackTarget(fromIdx, dir);
+        if (
+            info &&
+            info.targetIdx !== null &&
+            board[info.targetIdx] &&
+            board[info.targetIdx].owner !== turn &&
+            !board[info.targetIdx].isProtected
+        ) {
+            dirMap[dir] = info.targetIdx;
+        }
+    });
+    return dirMap;
+}
+
+const DRAG_THRESHOLD = 4; // píxeles para respuesta rápida en tablero/ataques
+const HAND_DRAG_THRESHOLD = 14; // píxeles para sacar una carta de la mano sin cortar el scroll horizontal
+
+function startHandCardPointerDrag(e, player, handIdx, cardEl) {
+    if (e.button !== undefined && e.button !== 0) return;
+    if (e.target && e.target.closest('.hand-card-info-btn')) return;
+    if (isDemoRegressionActive()) return;
+
+    const isHumanTurnNow = (gameMode === 'online' && turn === myRole && player === myRole) ||
+                           (gameMode === 'ai' && turn === 'red' && player === 'red');
+    if (!isHumanTurnNow) return;
+
+    const card = hands[player] && hands[player][handIdx];
+    if (!card) return;
+    const playCost = getCardPlayEnergyCost(card, player);
+    if (currentEnergy < playCost) return;
+
+    cleanupPointerDrag();
+    dndState = {
+        mode: 'play-card',
+        gestureState: 'pending', // 'pending' | 'scrolling' | 'dragging'
+        player,
+        handIdx,
+        pointerId: e.pointerId,
+        sourceEl: cardEl,
+        startX: e.clientX,
+        startY: e.clientY,
+        active: false,
+        ghostEl: null,
+        hoveredCoreIdx: null
+    };
+
+    window.addEventListener('pointermove', onPointerDragMove, { passive: false });
+    window.addEventListener('pointerup', onPointerDragEnd);
+    window.addEventListener('pointercancel', onPointerDragCancel);
+}
+
+function startBoardCellPointerDrag(e, coreIdx, cellEl) {
+    if (e.button !== undefined && e.button !== 0) return;
+    if (e.target && e.target.closest('.gem-info-btn, .card-tcg-info-btn, .board-tcg-pill')) return;
+    if (isDemoRegressionActive() || isInspectMode) return;
+
+    const isHumanTurnNow = (gameMode === 'online' && turn === myRole) ||
+                           (gameMode === 'ai' && turn === 'red');
+    if (!isHumanTurnNow) return;
+
+    const cell = board[coreIdx];
+    if (!cell || cell.owner !== turn) return;
+    if (currentEnergy < 1) return;
+
+    const validDirMap = getValidAttackDirectionsMapForCell(coreIdx);
+    if (Object.keys(validDirMap).length === 0) return;
+
+    cleanupPointerDrag();
+    dndState = {
+        mode: 'attack-card',
+        gestureState: 'pending', // 'pending' | 'dragging'
+        fromIdx: coreIdx,
+        validDirMap,
+        pointerId: e.pointerId,
+        sourceEl: cellEl,
+        startX: e.clientX,
+        startY: e.clientY,
+        active: false,
+        ghostEl: null,
+        hoveredDir: null
+    };
+
+    window.addEventListener('pointermove', onPointerDragMove, { passive: false });
+    window.addEventListener('pointerup', onPointerDragEnd);
+    window.addEventListener('pointercancel', onPointerDragCancel);
+}
+
+function activatePointerDragVisuals(clientX, clientY) {
+    if (!dndState || dndState.active) return;
+    dndState.active = true;
+    dndSuppressNextClick = true;
+
+    if (dndState.mode === 'play-card') {
+        dndState.sourceEl.classList.add('dnd-dragging-source');
+        const ghost = dndState.sourceEl.cloneNode(true);
+        ghost.classList.remove('selected', 'disabled-energy', 'dnd-dragging-source');
+        ghost.classList.add('dnd-drag-ghost');
+        ghost.style.width = `${dndState.sourceEl.offsetWidth || 48}px`;
+        ghost.style.height = `${dndState.sourceEl.offsetHeight || 62}px`;
+        ghost.style.left = `${clientX}px`;
+        ghost.style.top = `${clientY}px`;
+        document.body.appendChild(ghost);
+        dndState.ghostEl = ghost;
+
+        document.querySelectorAll('#dynamic-grid .core-cell').forEach(cellNode => {
+            const cIdx = parseInt(cellNode.dataset.coreIdx, 10);
+            if (!Number.isNaN(cIdx) && board[cIdx] === null) {
+                cellNode.classList.add('dnd-drop-valid');
+            }
+        });
+    } else if (dndState.mode === 'attack-card') {
+        dndState.sourceEl.classList.add('dnd-dragging-attacker');
+        const ghost = document.createElement('div');
+        ghost.className = `flying-projectile card-${turn} dnd-drag-ghost`;
+        ghost.style.width = '42px';
+        ghost.style.height = '42px';
+        ghost.innerHTML = `<span style="font-size: 1rem; font-weight: 900; color: #fde047;">⚔️</span>`;
+        ghost.style.left = `${clientX}px`;
+        ghost.style.top = `${clientY}px`;
+        document.body.appendChild(ghost);
+        dndState.ghostEl = ghost;
+
+        const validTargetCoreSet = new Set(Object.values(dndState.validDirMap));
+        document.querySelectorAll('#dynamic-grid .cell-dynamic').forEach(cellNode => {
+            const cIdx = parseInt(cellNode.dataset.coreIdx, 10);
+            if (!Number.isNaN(cIdx) && validTargetCoreSet.has(cIdx)) {
+                cellNode.classList.add('dnd-attack-target-valid');
+            }
+        });
+    }
+}
+
+function inferDirectionFromDragVector(dx, dy, validDirMap) {
+    const dist = Math.hypot(dx, dy);
+    if (dist < 16) return null;
+    const angle = Math.atan2(dy, dx) * (180 / Math.PI);
+    const diagonalAllowed = isDiagonalOptionEnabled() && isDiagonalActive;
+
+    let candidateDir = null;
+    if (diagonalAllowed) {
+        if (angle >= -22.5 && angle < 22.5) candidateDir = 'right';
+        else if (angle >= 22.5 && angle < 67.5) candidateDir = 'bottom-right';
+        else if (angle >= 67.5 && angle < 112.5) candidateDir = 'bottom';
+        else if (angle >= 112.5 && angle < 157.5) candidateDir = 'bottom-left';
+        else if (angle >= 157.5 || angle < -157.5) candidateDir = 'left';
+        else if (angle >= -157.5 && angle < -112.5) candidateDir = 'top-left';
+        else if (angle >= -112.5 && angle < -67.5) candidateDir = 'top';
+        else if (angle >= -67.5 && angle < -22.5) candidateDir = 'top-right';
+    } else {
+        if (Math.abs(dx) >= Math.abs(dy)) {
+            candidateDir = dx > 0 ? 'right' : 'left';
+        } else {
+            candidateDir = dy > 0 ? 'bottom' : 'top';
+        }
+    }
+
+    return (candidateDir && validDirMap[candidateDir] !== undefined) ? candidateDir : null;
+}
+
+function onPointerDragMove(e) {
+    if (!dndState) return;
+    if (dndState.pointerId !== undefined && e.pointerId !== dndState.pointerId) return;
+    const dx = e.clientX - dndState.startX;
+    const dy = e.clientY - dndState.startY;
+    const dist = Math.hypot(dx, dy);
+
+    if (dndState.mode === 'play-card') {
+        if (dndState.gestureState === 'scrolling') return;
+        if (dndState.gestureState === 'pending') {
+            // Si desliza claramente horizontalmente, ceder al scroll horizontal de la mano de inmediato
+            if (Math.abs(dx) > Math.abs(dy) * 1.15 && Math.abs(dx) >= 6) {
+                dndState.gestureState = 'scrolling';
+                cleanupPointerDrag();
+                return;
+            }
+            if (dist < HAND_DRAG_THRESHOLD) return;
+            // Si el movimiento va hacia arriba/fuera de la fila -> arrastrar carta al tablero
+            if (dy < -5 && Math.abs(dy) >= Math.abs(dx) * 0.65) {
+                dndState.gestureState = 'dragging';
+                if (dndState.sourceEl && typeof dndState.sourceEl.setPointerCapture === 'function') {
+                    try { dndState.sourceEl.setPointerCapture(e.pointerId); } catch (_) {}
+                }
+                activatePointerDragVisuals(e.clientX, e.clientY);
+            } else {
+                dndState.gestureState = 'scrolling';
+                cleanupPointerDrag();
+                return;
+            }
+        }
+    } else if (dndState.mode === 'attack-card') {
+        if (dndState.gestureState === 'pending') {
+            if (dist < DRAG_THRESHOLD) return;
+            dndState.gestureState = 'dragging';
+            if (dndState.sourceEl && typeof dndState.sourceEl.setPointerCapture === 'function') {
+                try { dndState.sourceEl.setPointerCapture(e.pointerId); } catch (_) {}
+            }
+            activatePointerDragVisuals(e.clientX, e.clientY);
+        }
+    } else if (!dndState.active) {
+        if (dist < DRAG_THRESHOLD) return;
+        activatePointerDragVisuals(e.clientX, e.clientY);
+    }
+
+    if (e.cancelable) e.preventDefault();
+
+    if (dndState.ghostEl) {
+        dndState.ghostEl.style.left = `${e.clientX}px`;
+        dndState.ghostEl.style.top = `${e.clientY}px`;
+    }
+
+    const elemBelow = document.elementFromPoint(e.clientX, e.clientY);
+    const cellBelow = elemBelow ? elemBelow.closest('#dynamic-grid .cell-dynamic') : null;
+
+    if (dndState.mode === 'play-card') {
+        document.querySelectorAll('#dynamic-grid .dnd-drop-hover').forEach(el => el.classList.remove('dnd-drop-hover'));
+        dndState.hoveredCoreIdx = null;
+        if (cellBelow && cellBelow.classList.contains('core-cell')) {
+            const cIdx = parseInt(cellBelow.dataset.coreIdx, 10);
+            if (!Number.isNaN(cIdx) && board[cIdx] === null) {
+                cellBelow.classList.add('dnd-drop-hover');
+                dndState.hoveredCoreIdx = cIdx;
+            }
+        }
+    } else if (dndState.mode === 'attack-card') {
+        document.querySelectorAll('#dynamic-grid .dnd-attack-target-hover').forEach(el => el.classList.remove('dnd-attack-target-hover'));
+        dndState.hoveredDir = null;
+
+        let matchedDir = null;
+        if (cellBelow) {
+            const cIdx = parseInt(cellBelow.dataset.coreIdx, 10);
+            if (!Number.isNaN(cIdx)) {
+                const vecDir = inferDirectionFromDragVector(dx, dy, dndState.validDirMap);
+                if (vecDir && dndState.validDirMap[vecDir] === cIdx) {
+                    matchedDir = vecDir;
+                } else {
+                    const entry = Object.entries(dndState.validDirMap).find(([, targetCore]) => targetCore === cIdx);
+                    if (entry) matchedDir = entry[0];
+                }
+            }
+        }
+
+        if (!matchedDir) {
+            matchedDir = inferDirectionFromDragVector(dx, dy, dndState.validDirMap);
+        }
+
+        if (matchedDir) {
+            dndState.hoveredDir = matchedDir;
+            const targetCore = dndState.validDirMap[matchedDir];
+            document.querySelectorAll('#dynamic-grid .cell-dynamic').forEach(node => {
+                if (parseInt(node.dataset.coreIdx, 10) === targetCore) {
+                    node.classList.add('dnd-attack-target-hover');
+                }
+            });
+        }
+    }
+}
+
+function onPointerDragEnd(e) {
+    if (!dndState) return;
+    if (dndState.pointerId !== undefined && e.pointerId !== dndState.pointerId) return;
+    const state = dndState;
+    cleanupPointerDrag();
+
+    if (!state.active) {
+        dndSuppressNextClick = false;
+        return;
+    }
+
+    setTimeout(() => { dndSuppressNextClick = false; }, 60);
+
+    if (!isMyTurn()) return;
+
+    if (state.mode === 'play-card') {
+        const targetIdx = state.hoveredCoreIdx;
+        if (targetIdx !== null && board[targetIdx] === null) {
+            const card = hands[state.player] && hands[state.player][state.handIdx];
+            if (!card) return;
+            const playCost = getCardPlayEnergyCost(card, state.player);
+            if (currentEnergy < playCost) return;
+
+            isInspectMode = false;
+            selectedCard = card;
+            selectedHandIndex = state.handIdx;
+            selectedBoardIndex = null;
+            const atkPanel = document.getElementById('attack-panel');
+            if (atkPanel) atkPanel.classList.add('hidden');
+            playSound('fly');
+            playCard(targetIdx);
+        }
+    } else if (state.mode === 'attack-card') {
+        if (state.hoveredDir && currentEnergy >= 1) {
+            selectedBoardIndex = state.fromIdx;
+            selectedCard = null;
+            selectedHandIndex = null;
+            executeAttack(state.hoveredDir);
+        }
+    }
+}
+
+function onPointerDragCancel() {
+    cleanupPointerDrag();
+    setTimeout(() => { dndSuppressNextClick = false; }, 60);
 }
